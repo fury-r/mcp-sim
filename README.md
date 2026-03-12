@@ -167,3 +167,18 @@ Implemented:
 - `src/scenario/schema.ts`
 - `src/runner/runScenario.ts`
 - `src/record/recordSession.ts`
+
+## GitHub workflows and npm publishing
+
+This repository includes three workflows:
+
+- `.github/workflows/ci.yml`
+  - Runs `npm run lint`, `npm run build`, and `npm test` on pushes/PRs.
+- `.github/workflows/release-tag.yml`
+  - Manual workflow to bump/set `package.json` version, commit, and generate/push a git tag (`vX.Y.Z`).
+- `.github/workflows/npm-publish.yml`
+  - Publishes to npm when a `v*` tag is pushed.
+  - Verifies tag version matches `package.json` before publishing.
+
+Required secret:
+- `NPM_TOKEN` with publish permissions for the target package.

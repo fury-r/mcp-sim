@@ -1,0 +1,29 @@
+{
+  "name": "mcp-mock-sim",
+  "version": "0.1.0",
+  "description": "CLI to run, record, and replay MCP tool-call scenarios.",
+  "license": "MIT",
+  "private": false,
+  "type": "commonjs",
+  "main": "src/cli.ts",
+  "files": [
+    "src",
+    "examples",
+    "README.md"
+  ],
+  "scripts": {
+    "lint": "node -e \"console.log('No linter configured yet')\"",
+    "build": "node -e \"console.log('No build step configured yet')\"",
+    "test": "node -e \"console.log('No tests configured yet')\""
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fury-r/mcp-sim.git"
+  }
+}
