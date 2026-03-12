@@ -51,11 +51,14 @@ const defaultState = Object.fromEntries(
 
 let state = { ...defaultState };
 let imageLoaded = false;
+const CONTRAST_BOUNDS = { min: -100, max: 100 };
 const CURVE_SCALE = {
+  // Tone-region weighting used for a smooth S-curve response.
   shadows: 180,
   midtones: 160,
   highlights: 180
 };
+const GRAIN_INTENSITY_SCALE = 0.9;
 
 const guideSteps = [
   {
@@ -214,7 +217,7 @@ function renderImage() {
   const data = imageData.data;
 
   const exposureFactor = Math.pow(2, state.exposure / 100);
-  const safeContrast = Math.max(-255, Math.min(255, state.contrast));
+  const safeContrast = Math.max(CONTRAST_BOUNDS.min, Math.min(CONTRAST_BOUNDS.max, state.contrast));
   const contrastDenominator = 255 * (259 - safeContrast);
   const contrastFactor =
     contrastDenominator === 0 ? 1 : (259 * (safeContrast + 255)) / contrastDenominator;
@@ -264,7 +267,7 @@ function renderImage() {
     }
 
     if (state.grain > 0) {
-      const noise = (Math.random() - 0.5) * state.grain * 0.9;
+      const noise = (Math.random() - 0.5) * state.grain * GRAIN_INTENSITY_SCALE;
       r += noise;
       g += noise;
       b += noise;
@@ -313,7 +316,8 @@ function loadImage(file) {
       imageLoaded = true;
       emptyState.style.display = 'none';
       renderImage();
-      guideStrip.textContent = 'Photo loaded. Continue with Basic Adjustments and Curves for quick improvements.';
+      currentGuideIndex = 1;
+      updateGuide(0);
     };
 
     image.src = event.target.result;
@@ -335,7 +339,7 @@ function resetControls() {
     });
 
   renderImage();
-  guideStrip.textContent = 'All edits reset. You can quickly rebuild your look with the guide.';
+  updateGuide(0);
 }
 
 function updateGuide(indexDelta) {
@@ -366,7 +370,8 @@ resetButton.addEventListener('click', resetControls);
 
 downloadButton.addEventListener('click', () => {
   if (!imageLoaded) {
-    guideStrip.textContent = 'Upload a photo before downloading.';
+    currentGuideIndex = 0;
+    updateGuide(0);
     return;
   }
 
