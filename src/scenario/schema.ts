@@ -92,7 +92,7 @@ export function interpolateString(
   vars: Record<string, string | number>,
   env: NodeJS.ProcessEnv,
 ): string {
-  return raw.replace(/\$\{(vars|env)\.([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, source, key) => {
+  return raw.replace(/\$\{(vars|env)\.([A-Za-z_][A-Za-z0-9_-]*)\}/g, (_match, source, key) => {
     if (source === "vars") {
       const value = vars[key];
       if (value === undefined) {

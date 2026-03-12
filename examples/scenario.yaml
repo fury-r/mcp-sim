@@ -5,7 +5,7 @@ vars:
   project: "mcp-sim"
 redact:
   regexes:
-    - pattern: "(?i)bearer\\s+[a-z0-9\\-\\._~\\+\\/]+=*"
+    - pattern: "(?i)bearer\\s+[a-z0-9_.~+/-]+=*"
       replace: "Bearer [REDACTED]"
     - pattern: "(?i)(token|password|secret)\\s*[:=]\\s*[^\\s]+"
       replace: "$1=[REDACTED]"

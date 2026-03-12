@@ -65,6 +65,7 @@ export class RecordSession {
 
     await mkdir(dirname(absolutePath), { recursive: true });
     await writeFile(absolutePath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+    // Hash-identical requests are intentionally deduplicated into one fixture path.
     this.manifest.entries[`${params.tool}:${requestHash}`] = relativePath;
   }
 
