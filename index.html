@@ -1,71 +1,13 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Client-Side Photo Editor</title>
-    <link rel="stylesheet" href="styles.css" />
+    <title>photo-editor</title>
   </head>
   <body>
-    <div class="app-shell">
-      <header class="topbar">
-        <div>
-          <h1>Photo Editor</h1>
-          <p class="subtitle">Desktop and mobile-friendly client-side editing</p>
-        </div>
-        <div class="actions">
-          <label id="uploadTrigger" class="btn primary" for="imageUpload">Upload</label>
-          <input id="imageUpload" type="file" accept="image/*" />
-          <button id="resetButton" class="btn">Reset</button>
-          <button id="downloadButton" class="btn success">Download</button>
-        </div>
-      </header>
-
-      <main class="workspace">
-        <section class="preview-panel card">
-          <div class="canvas-frame">
-            <canvas id="editorCanvas" width="1280" height="720" aria-label="Photo preview canvas"></canvas>
-            <div id="emptyState" class="empty-state">
-              <h2>Start with a photo</h2>
-              <p>Upload an image to begin making adjustments.</p>
-            </div>
-          </div>
-          <div class="guide-strip" id="guideStrip" aria-live="polite"></div>
-        </section>
-
-        <aside class="controls-panel card">
-          <details open id="basicSection">
-            <summary>Basic Adjustments</summary>
-            <div class="control-grid" id="basicControls"></div>
-          </details>
-
-          <details id="curvesSection">
-            <summary>Curves</summary>
-            <div class="control-grid" id="curvesControls"></div>
-          </details>
-
-          <details id="hslSection">
-            <summary>HSL</summary>
-            <div class="control-grid" id="hslControls"></div>
-          </details>
-
-          <details>
-            <summary>Creative Effects</summary>
-            <div class="control-grid" id="effectsControls"></div>
-          </details>
-
-          <section class="guide-panel">
-            <h2>Guided Editing</h2>
-            <p id="guideText"></p>
-            <div class="guide-actions">
-              <button id="prevGuide" class="btn">Back</button>
-              <button id="nextGuide" class="btn primary">Next</button>
-            </div>
-          </section>
-        </aside>
-      </main>
-    </div>
-
-    <script src="script.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
