@@ -275,9 +275,13 @@ function App() {
       g = avg + (g - avg) * saturationFactor
       b = avg + (b - avg) * saturationFactor
 
-      r = applyCurve(r, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights + editorState.curveRed)
-      g = applyCurve(g, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights + editorState.curveGreen)
-      b = applyCurve(b, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights + editorState.curveBlue)
+      r = applyCurve(r, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
+      g = applyCurve(g, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
+      b = applyCurve(b, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
+
+      r = applyCurve(r, editorState.curveRed, editorState.curveRed, editorState.curveRed)
+      g = applyCurve(g, editorState.curveGreen, editorState.curveGreen, editorState.curveGreen)
+      b = applyCurve(b, editorState.curveBlue, editorState.curveBlue, editorState.curveBlue)
 
       let [h, s, l] = rgbToHsl(clamp(r), clamp(g), clamp(b))
       h += editorState.hueShift
@@ -374,13 +378,13 @@ function App() {
   const resetControls = () => {
     if (noticeMessage) setNoticeMessage('')
     setEditorState(defaultState)
-    setGuideIndex((current) => current)
+    setGuideIndex(imageLoaded ? 1 : 0)
   }
 
   const download = () => {
     const canvas = canvasRef.current
     if (!canvas || !imageLoaded) {
-      setNoticeMessage('')
+      setNoticeMessage('Please upload a photo first.')
       setGuideIndex(0)
       return
     }
