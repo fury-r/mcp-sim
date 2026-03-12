@@ -4,7 +4,7 @@ Client-side photo editor web app.
 
 ## Run
 
-Open `/home/runner/work/photo-editor/photo-editor/index.html` in a desktop or mobile browser.
+Open `index.html` in a desktop or mobile browser.
 
 ## Features
 

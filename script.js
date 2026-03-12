@@ -51,6 +51,11 @@ const defaultState = Object.fromEntries(
 
 let state = { ...defaultState };
 let imageLoaded = false;
+const CURVE_SCALE = {
+  shadows: 180,
+  midtones: 160,
+  highlights: 180
+};
 
 const guideSteps = [
   {
@@ -118,9 +123,9 @@ function clamp(value) {
 
 function applyCurve(value, shadows, mids, highlights) {
   const x = value / 255;
-  const s = shadows / 180;
-  const m = mids / 160;
-  const h = highlights / 180;
+  const s = shadows / CURVE_SCALE.shadows;
+  const m = mids / CURVE_SCALE.midtones;
+  const h = highlights / CURVE_SCALE.highlights;
   const curved = x + s * (1 - x) ** 2 + m * 4 * x * (1 - x) + h * x ** 2;
   return clamp(Math.round(curved * 255));
 }
@@ -209,7 +214,10 @@ function renderImage() {
   const data = imageData.data;
 
   const exposureFactor = Math.pow(2, state.exposure / 100);
-  const contrastFactor = (259 * (state.contrast + 255)) / (255 * (259 - state.contrast));
+  const safeContrast = Math.max(-255, Math.min(255, state.contrast));
+  const contrastDenominator = 255 * (259 - safeContrast);
+  const contrastFactor =
+    contrastDenominator === 0 ? 1 : (259 * (safeContrast + 255)) / contrastDenominator;
   const satFactor = 1 + state.saturation / 100;
 
   for (let i = 0; i < data.length; i += 4) {
@@ -249,9 +257,10 @@ function renderImage() {
 
     if (state.sharpen > 0) {
       const sharpFactor = 1 + state.sharpen / 200;
-      r = clamp((r - avg) * sharpFactor + avg);
-      g = clamp((g - avg) * sharpFactor + avg);
-      b = clamp((b - avg) * sharpFactor + avg);
+      const sharpenAvg = (r + g + b) / 3;
+      r = clamp((r - sharpenAvg) * sharpFactor + sharpenAvg);
+      g = clamp((g - sharpenAvg) * sharpFactor + sharpenAvg);
+      b = clamp((b - sharpenAvg) * sharpFactor + sharpenAvg);
     }
 
     if (state.grain > 0) {
