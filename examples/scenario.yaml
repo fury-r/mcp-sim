@@ -1,0 +1,61 @@
+version: 1
+name: issue-lifecycle
+description: Create issue, then validate response fields.
+vars:
+  project: "mcp-sim"
+redact:
+  regexes:
+    - pattern: "(?i)bearer\\s+[a-z0-9\\-\\._~\\+\\/]+=*"
+      replace: "Bearer [REDACTED]"
+    - pattern: "(?i)(token|password|secret)\\s*[:=]\\s*[^\\s]+"
+      replace: "$1=[REDACTED]"
+  json_pointers:
+    - "/auth/token"
+    - "/headers/authorization"
+defaults:
+  timeout_ms: 5000
+  retries:
+    max: 1
+    backoff_ms: 200
+steps:
+  - name: create_issue
+    tool: issues.create
+    input:
+      repo: "${vars.project}"
+      title: "Bug report from simulation"
+      body: "created by mcp-mock-sim"
+      auth:
+        token: "${env.GITHUB_TOKEN}"
+    expect:
+      partial:
+        ok: true
+        issue:
+          state: "open"
+      regex:
+        "/issue/id": "^[0-9]+$"
+      contains:
+        "/issue/title": "Bug report"
+    save_as:
+      issue_id: "/issue/id"
+    retries:
+      max: 2
+      backoff_ms: 250
+    timeout_ms: 8000
+
+  - name: fetch_issue
+    tool: issues.get
+    input:
+      repo: "${vars.project}"
+      id: "${vars.issue_id}"
+    expect:
+      exact:
+        ok: true
+      partial:
+        issue:
+          id: "${vars.issue_id}"
+      approx:
+        "/metrics/confidence":
+          value: 0.9
+          tolerance: 0.1
+      options:
+        unordered_arrays: true
