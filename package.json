@@ -5,7 +5,6 @@
   "license": "MIT",
   "private": false,
   "type": "commonjs",
-  "main": "src/cli.ts",
   "files": [
     "src",
     "examples",

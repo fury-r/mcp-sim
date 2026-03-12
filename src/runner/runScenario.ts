@@ -34,7 +34,7 @@ export async function runScenario(
   for (const step of scenario.steps) {
     const result = await runStep(step, scenario, transport);
     steps.push(result);
-    if (result.result.error && !result.result.error.retriable) {
+    if (result.result.error) {
       return { ok: false, steps };
     }
   }
