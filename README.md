@@ -31,6 +31,23 @@ npm run build
 
 This repository already includes `netlify.toml` with these settings.
 
+## CI/CD Workflows (GitHub Actions)
+
+- **CI** (`.github/workflows/ci.yml`)
+  - Runs on push and pull request
+  - Installs dependencies
+  - Runs `npm run lint`
+  - Runs `npm run build`
+
+- **CD** (`.github/workflows/cd.yml`)
+  - Runs on pushes to `main` (and manually via workflow dispatch)
+  - Builds the app and deploys `dist/` to Netlify
+
+### Required GitHub Secrets for CD
+
+- `NETLIFY_AUTH_TOKEN`
+- `NETLIFY_SITE_ID`
+
 ### Option 2: Netlify CLI
 
 ```bash
