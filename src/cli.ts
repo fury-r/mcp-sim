@@ -1,69 +1,154 @@
 #!/usr/bin/env node
+/**
+ * mcp-mock-sim – CLI entrypoint
+ *
+ * Commands:
+ *   run      scenario.yaml --server stdio --cmd "node server.js"
+ *   record   --server http --url http://localhost:PORT --out fixtures/
+ *   replay   scenario.yaml --fixtures fixtures/ --mode strict
+ *   validate scenario.yaml
+ */
 
-type Command = "run" | "record" | "replay" | "validate";
+import { Command } from 'commander';
+import { parseScenario } from './scenario/parser';
+import { runScenario } from './runner/runScenario';
+import { recordSession } from './record/recordSession';
+import { ReplayTransport } from './replay/replaySession';
+import { createTransport } from './transport/index';
+import { reportResult } from './reporter/index';
+import type { ReportFormat } from './reporter/index';
+import type { ReplayMode } from './replay/replaySession';
 
-interface ParsedArgs {
-  command?: Command;
-  positional: string[];
-  flags: Record<string, string | boolean>;
-}
+const program = new Command();
 
-export function parseArgs(argv: string[]): ParsedArgs {
-  const [, , ...raw] = argv;
-  const parsed: ParsedArgs = { positional: [], flags: {} };
-  const maybeCommand = raw[0] as Command | undefined;
-  if (maybeCommand && ["run", "record", "replay", "validate"].includes(maybeCommand)) {
-    parsed.command = maybeCommand;
-    raw.shift();
-  }
+program
+  .name('mcp-mock-sim')
+  .description('Run, record, and replay MCP tool-call scenarios')
+  .version('1.0.0');
 
-  for (let i = 0; i < raw.length; i += 1) {
-    const token = raw[i];
-    if (token.startsWith("--")) {
-      const key = token.slice(2);
-      const next = raw[i + 1];
-      if (next && !next.startsWith("--")) {
-        parsed.flags[key] = next;
-        i += 1;
-      } else {
-        parsed.flags[key] = true;
+// ── run ───────────────────────────────────────────────────────────────────────
+
+program
+  .command('run <scenario>')
+  .description('Run a scenario file against a live MCP server')
+  .option('--server <type>', 'Transport type: stdio | http', 'stdio')
+  .option('--cmd <command>', 'Command to launch MCP server (stdio mode)')
+  .option('--url <url>', 'MCP server URL (http mode)')
+  .option(
+    '--format <format>',
+    'Output format: pretty | json',
+    'pretty'
+  )
+  .action(async (scenarioPath: string, opts: { server: string; cmd?: string; url?: string; format: string }) => {
+    try {
+      const scenario = parseScenario(scenarioPath);
+      const transport = createTransport({
+        type: opts.server as 'stdio' | 'http',
+        cmd: opts.cmd,
+        url: opts.url,
+      });
+
+      try {
+        const result = await runScenario(scenario, transport);
+        reportResult(result, opts.format as ReportFormat);
+        if (!result.pass) process.exit(1);
+      } finally {
+        await transport.close();
       }
-    } else {
-      parsed.positional.push(token);
+    } catch (err) {
+      process.stderr.write(`Error: ${(err as Error).message}\n`);
+      process.exit(1);
     }
-  }
-
-  return parsed;
-}
-
-export async function main(argv = process.argv): Promise<number> {
-  const { command } = parseArgs(argv);
-  if (!command) {
-    printHelp();
-    return 2;
-  }
-
-  process.stdout.write(`mcp-mock-sim: accepted command "${command}" (stub)\n`);
-  return 0;
-}
-
-function printHelp(): void {
-  process.stdout.write(
-    [
-      "Usage:",
-      "  mcp-mock-sim run <scenario.yaml> --server stdio --cmd \"node server.js\"",
-      "  mcp-mock-sim record --server http --url http://localhost:PORT --out fixtures/",
-      "  mcp-mock-sim replay <scenario.yaml> --fixtures fixtures/ --mode strict",
-      "  mcp-mock-sim validate <scenario.yaml>",
-      "",
-      "Exit codes: 0 success, 1 mismatch, 2 validation, 3 transport, 4 fixtures, 5 security, 10 internal.",
-      "",
-    ].join("\n"),
-  );
-}
-
-if (require.main === module) {
-  main().then((code) => {
-    process.exitCode = code;
   });
-}
+
+// ── record ────────────────────────────────────────────────────────────────────
+
+program
+  .command('record')
+  .description('Record tool-call traffic from a live server into fixture files')
+  .requiredOption('--server <type>', 'Transport type: stdio | http')
+  .option('--cmd <command>', 'Command to launch MCP server (stdio mode)')
+  .option('--url <url>', 'MCP server URL (http mode)')
+  .requiredOption('--out <dir>', 'Output fixtures directory')
+  .option(
+    '--tools <tools>',
+    'Comma-separated list of tool calls to record (format: tool:jsonArgs)',
+    ''
+  )
+  .action(async (opts: { server: string; cmd?: string; url?: string; out: string; tools: string }) => {
+    try {
+      const transport = createTransport({
+        type: opts.server as 'stdio' | 'http',
+        cmd: opts.cmd,
+        url: opts.url,
+      });
+
+      const toolCalls = opts.tools
+        ? opts.tools.split(',').map((t) => {
+            const colonIdx = t.indexOf(':');
+            const tool = colonIdx >= 0 ? t.slice(0, colonIdx).trim() : t.trim();
+            const argsStr = colonIdx >= 0 ? t.slice(colonIdx + 1).trim() : '{}';
+            return {
+              tool,
+              args: JSON.parse(argsStr) as Record<string, unknown>,
+            };
+          })
+        : [];
+
+      await recordSession(transport, toolCalls, {
+        fixturesDir: opts.out,
+        serverIdentity: opts.url ?? opts.cmd ?? 'unknown',
+      });
+
+      process.stdout.write(`Recorded ${toolCalls.length} tool call(s) to ${opts.out}\n`);
+    } catch (err) {
+      process.stderr.write(`Error: ${(err as Error).message}\n`);
+      process.exit(1);
+    }
+  });
+
+// ── replay ────────────────────────────────────────────────────────────────────
+
+program
+  .command('replay <scenario>')
+  .description('Replay a scenario using recorded fixtures (no network calls)')
+  .requiredOption('--fixtures <dir>', 'Fixtures directory')
+  .option('--mode <mode>', 'strict | lenient', 'strict')
+  .option('--format <format>', 'Output format: pretty | json', 'pretty')
+  .action(async (scenarioPath: string, opts: { fixtures: string; mode: string; format: string }) => {
+    try {
+      const scenario = parseScenario(scenarioPath);
+      const transport = new ReplayTransport({
+        fixturesDir: opts.fixtures,
+        mode: opts.mode as ReplayMode,
+        redactRules: scenario.redact,
+      });
+
+      const result = await runScenario(scenario, transport);
+      reportResult(result, opts.format as ReportFormat);
+      if (!result.pass) process.exit(1);
+    } catch (err) {
+      process.stderr.write(`Error: ${(err as Error).message}\n`);
+      process.exit(1);
+    }
+  });
+
+// ── validate ──────────────────────────────────────────────────────────────────
+
+program
+  .command('validate <scenario>')
+  .description('Validate the syntax and schema of a scenario YAML file')
+  .action((scenarioPath: string) => {
+    try {
+      const scenario = parseScenario(scenarioPath);
+      process.stdout.write(
+        `✓ Scenario "${scenario.name}" is valid (${scenario.steps.length} step(s))\n`
+      );
+      process.exit(0);
+    } catch (err) {
+      process.stderr.write(`✗ ${(err as Error).message}\n`);
+      process.exit(1);
+    }
+  });
+
+program.parse(process.argv);

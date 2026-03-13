@@ -1,113 +1,72 @@
-export type Scalar = string | number | boolean | null;
-export type JsonValue = Scalar | JsonValue[] | { [key: string]: JsonValue };
+/**
+ * Scenario YAML schema: TypeScript types and interfaces for mcp-mock-sim scenarios.
+ */
 
-export interface RedactRegexRule {
-  pattern: string;
-  replace: string;
+/** Supported match strategies for expectations */
+export type MatchStrategy = 'exact' | 'partial' | 'regex' | 'contains';
+
+/** A single expectation on a tool's output */
+export interface Expectation {
+  /** Match strategy to use */
+  strategy: MatchStrategy;
+  /** Expected value (object for exact/partial/contains, string for regex) */
+  value: unknown;
+  /**
+   * Optional numeric tolerance for numeric comparisons.
+   * E.g. 0.01 means values within 1% are considered equal.
+   */
+  tolerance?: number;
+  /** When true, array comparison is order-insensitive */
+  unordered?: boolean;
 }
 
-export interface RedactConfig {
-  regexes: RedactRegexRule[];
-  json_pointers: string[];
+/** A redaction rule to sanitise sensitive data */
+export interface RedactRule {
+  /** A regex pattern string matched against string values */
+  pattern?: string;
+  /** JSON Pointer path (RFC 6901) to redact, e.g. "/input/token" */
+  pointer?: string;
+  /** Replacement string (default: "[REDACTED]") */
+  replacement?: string;
 }
 
-export interface RetryConfig {
-  max: number;
-  backoff_ms: number;
-}
-
-export interface ExpectOptions {
-  unordered_arrays?: boolean;
-}
-
-export interface ApproxMatcher {
-  value: number;
-  tolerance: number;
-}
-
-export interface ExpectSpec {
-  exact?: JsonValue;
-  partial?: JsonValue;
-  regex?: Record<string, string>;
-  contains?: Record<string, JsonValue>;
-  approx?: Record<string, ApproxMatcher>;
-  options?: ExpectOptions;
-}
-
+/** A single step in a scenario */
 export interface ScenarioStep {
+  /** Human-readable name for this step */
   name: string;
+  /** MCP tool name to call */
   tool: string;
-  input: JsonValue;
-  expect?: ExpectSpec;
+  /** Input arguments for the tool (supports variable interpolation) */
+  input: Record<string, unknown>;
+  /** Expectations on the tool output */
+  expect?: Expectation[];
+  /**
+   * Save part of the response as a named variable for use in later steps.
+   * Key: variable name; Value: JSON Pointer to extract from response.
+   * Example: { "issue_id": "/id" }
+   */
   save_as?: Record<string, string>;
-  retries?: RetryConfig;
+  /** Number of times to retry on failure (default: 0) */
+  retries?: number;
+  /** Timeout in milliseconds (default: 30000) */
   timeout_ms?: number;
 }
 
-export interface ScenarioDefaults {
-  timeout_ms?: number;
-  retries?: RetryConfig;
-}
-
-export interface ScenarioDocument {
-  version: number;
+/** Top-level scenario document */
+export interface Scenario {
+  /** Scenario version (for forward compatibility) */
+  version: string;
+  /** Human-readable scenario name */
   name: string;
+  /** Optional description */
   description?: string;
-  vars?: Record<string, Scalar>;
-  redact?: RedactConfig;
-  defaults?: ScenarioDefaults;
+  /** Steps to execute in order */
   steps: ScenarioStep[];
-}
-
-export function validateScenarioDocument(value: unknown): ScenarioDocument {
-  if (!isRecord(value)) {
-    throw new Error("Scenario must be an object");
-  }
-
-  const { version, name, steps } = value;
-  if (typeof version !== "number" || !Number.isInteger(version)) {
-    throw new Error("Scenario version must be an integer");
-  }
-  if (typeof name !== "string" || !name.trim()) {
-    throw new Error("Scenario name must be a non-empty string");
-  }
-  if (!Array.isArray(steps) || steps.length === 0) {
-    throw new Error("Scenario steps must be a non-empty array");
-  }
-
-  for (const step of steps) {
-    if (!isRecord(step) || typeof step.name !== "string" || typeof step.tool !== "string") {
-      throw new Error("Each step requires string fields: name and tool");
-    }
-    if (!("input" in step)) {
-      throw new Error(`Step "${step.name}" is missing required field: input`);
-    }
-  }
-
-  return value as ScenarioDocument;
-}
-
-export function interpolateString(
-  raw: string,
-  vars: Record<string, string | number>,
-  env: NodeJS.ProcessEnv,
-): string {
-  return raw.replace(/\$\{(vars|env)\.([A-Za-z_][A-Za-z0-9_-]*)\}/g, (_match, source, key) => {
-    if (source === "vars") {
-      const value = vars[key];
-      if (value === undefined) {
-        throw new Error(`Missing variable: vars.${key}`);
-      }
-      return String(value);
-    }
-    const value = env[key];
-    if (value === undefined) {
-      throw new Error(`Missing environment variable: env.${key}`);
-    }
-    return value;
-  });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+  /** Redaction rules applied to recordings and logs */
+  redact?: RedactRule[];
+  /**
+   * Variables seeded at scenario start.
+   * Env vars can be referenced as ${env.NAME} – they are NOT stored.
+   */
+  vars?: Record<string, string>;
 }

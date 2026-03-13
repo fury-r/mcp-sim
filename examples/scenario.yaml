@@ -1,61 +1,81 @@
-version: 1
-name: issue-lifecycle
-description: Create issue, then validate response fields.
-vars:
-  project: "mcp-sim"
-redact:
-  regexes:
-    - pattern: "(?i)bearer\\s+[a-z0-9_.~+/-]+=*"
-      replace: "Bearer [REDACTED]"
-    - pattern: "(?i)(token|password|secret)\\s*[:=]\\s*[^\\s]+"
-      replace: "$1=[REDACTED]"
-  json_pointers:
-    - "/auth/token"
-    - "/headers/authorization"
-defaults:
-  timeout_ms: 5000
-  retries:
-    max: 1
-    backoff_ms: 200
-steps:
-  - name: create_issue
-    tool: issues.create
-    input:
-      repo: "${vars.project}"
-      title: "Bug report from simulation"
-      body: "created by mcp-mock-sim"
-      auth:
-        token: "${env.GITHUB_TOKEN}"
-    expect:
-      partial:
-        ok: true
-        issue:
-          state: "open"
-      regex:
-        "/issue/id": "^[0-9]+$"
-      contains:
-        "/issue/title": "Bug report"
-    save_as:
-      issue_id: "/issue/id"
-    retries:
-      max: 2
-      backoff_ms: 250
-    timeout_ms: 8000
+version: "1"
+name: "GitHub Issue Workflow"
+description: >
+  Creates a GitHub issue, retrieves it, and asserts on its fields.
+  Demonstrates variable interpolation, save_as, expectations, and redaction.
 
-  - name: fetch_issue
-    tool: issues.get
+# Seed variables available as ${vars.VARNAME} throughout the scenario.
+# NOTE: ${env.VARNAME} references are resolved at runtime from process.env
+#       and are NEVER written to disk.
+vars:
+  repo: "my-org/my-repo"
+  label: "bug"
+
+# Redaction rules: applied to all recordings and log output.
+redact:
+  # Redact any GitHub PAT values (36-255 chars after prefix)
+  - pattern: "ghp_[A-Za-z0-9]{36,255}"
+    replacement: "[REDACTED_TOKEN]"
+  # Redact the Authorization header by JSON Pointer
+  - pointer: "/input/headers/Authorization"
+    replacement: "[REDACTED_AUTH]"
+
+steps:
+  # ── Step 1: create an issue ──────────────────────────────────────────────────
+  - name: "Create a bug report"
+    tool: "github_create_issue"
     input:
-      repo: "${vars.project}"
-      id: "${vars.issue_id}"
+      repo: "${vars.repo}"
+      title: "Bug: unexpected null in response"
+      body: "Observed a null value where an object was expected."
+      labels:
+        - "${vars.label}"
+      # The token is pulled from the environment at runtime; never stored.
+      token: "${env.GITHUB_TOKEN}"
+    retries: 2
+    timeout_ms: 10000
+    save_as:
+      # Save the returned issue ID as ${vars.issue_id} for the next step.
+      issue_id: "/id"
     expect:
-      exact:
-        ok: true
-      partial:
-        issue:
-          id: "${vars.issue_id}"
-      approx:
-        "/metrics/confidence":
-          value: 0.9
-          tolerance: 0.1
-      options:
-        unordered_arrays: true
+      # The response must contain a numeric id field
+      - strategy: partial
+        value:
+          state: "open"
+      # Title must contain the keyword
+      - strategy: contains
+        value: "Bug"
+
+  # ── Step 2: retrieve the issue ───────────────────────────────────────────────
+  - name: "Fetch the created issue"
+    tool: "github_get_issue"
+    input:
+      repo: "${vars.repo}"
+      issue_number: "${vars.issue_id}"
+      token: "${env.GITHUB_TOKEN}"
+    timeout_ms: 8000
+    expect:
+      # Exact field check
+      - strategy: exact
+        value:
+          title: "Bug: unexpected null in response"
+          state: "open"
+          labels:
+            - name: "bug"
+        unordered: true
+      # Regex check on the body
+      - strategy: regex
+        value: "null"
+
+  # ── Step 3: list issues with numeric tolerance ───────────────────────────────
+  - name: "List open issues and verify count"
+    tool: "github_list_issues"
+    input:
+      repo: "${vars.repo}"
+      state: "open"
+      token: "${env.GITHUB_TOKEN}"
+    expect:
+      # Response length must be at least 1 (partial + contains demo)
+      - strategy: contains
+        value:
+          title: "Bug: unexpected null in response"

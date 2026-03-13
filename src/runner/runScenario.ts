@@ -1,77 +1,169 @@
-import { ScenarioDocument, ScenarioStep } from "../scenario/schema";
+/**
+ * Scenario runner: executes a Scenario against an MCP transport.
+ *
+ * Features:
+ *  - Per-step retries with configurable count
+ *  - Per-step timeouts
+ *  - Variable interpolation and save_as extraction
+ *  - Expectation matching via matcher module
+ *  - Redaction for logs
+ */
 
-export interface ToolCallResult {
-  output?: unknown;
-  error?: {
-    code: string;
-    message: string;
-    retriable?: boolean;
-  };
-}
+import type { Scenario, ScenarioStep } from '../scenario/schema';
+import type { McpTransport } from '../transport/index';
+import { matchAllExpectations } from '../matcher/index';
+import type { MatchResult } from '../matcher/index';
+import { applyRedactions } from '../redactor/index';
+import { interpolateObject, extractByPointer } from './interpolate';
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_RETRIES = 0;
 
 export interface StepResult {
-  step: string;
-  attempts: number;
-  duration_ms: number;
-  result: ToolCallResult;
+  name: string;
+  tool: string;
+  pass: boolean;
+  skipped: boolean;
+  durationMs: number;
+  retries?: number;
+  error?: string;
+  matchResults?: MatchResult[];
+  /** Redacted output for reporting */
+  output?: unknown;
 }
 
-export interface ScenarioRunResult {
-  ok: boolean;
+export interface RunResult {
+  scenario: string;
+  pass: boolean;
+  durationMs: number;
   steps: StepResult[];
 }
 
-export interface McpTransportClient {
-  callTool(tool: string, input: unknown, timeoutMs: number): Promise<ToolCallResult>;
-}
-
+/**
+ * Run a scenario against the provided transport.
+ * Resolves to a RunResult (never rejects – errors are captured per-step).
+ */
 export async function runScenario(
-  scenario: ScenarioDocument,
-  transport: McpTransportClient,
-): Promise<ScenarioRunResult> {
-  const steps: StepResult[] = [];
+  scenario: Scenario,
+  transport: McpTransport
+): Promise<RunResult> {
+  const scenarioStart = Date.now();
+  const vars: Record<string, string> = { ...(scenario.vars ?? {}) };
+  const redactRules = scenario.redact ?? [];
+
+  const stepResults: StepResult[] = [];
+  let scenarioPass = true;
 
   for (const step of scenario.steps) {
-    const result = await runStep(step, scenario, transport);
-    steps.push(result);
-    if (result.result.error) {
-      return { ok: false, steps };
+    const stepResult = await runStep(step, transport, vars, redactRules);
+    stepResults.push(stepResult);
+
+    if (!stepResult.pass && !stepResult.skipped) {
+      scenarioPass = false;
+      // Continue running remaining steps so we collect all failures.
+    }
+
+    // Extract save_as variables from output (even on partial failures)
+    if (step.save_as && stepResult.output !== undefined) {
+      for (const [varName, pointer] of Object.entries(step.save_as)) {
+        try {
+          vars[varName] = extractByPointer(stepResult.output, pointer);
+        } catch {
+          // Non-fatal: just skip the save_as for this variable
+        }
+      }
     }
   }
 
-  return { ok: steps.every((step) => !step.result.error), steps };
+  return {
+    scenario: scenario.name,
+    pass: scenarioPass,
+    durationMs: Date.now() - scenarioStart,
+    steps: stepResults,
+  };
 }
 
 async function runStep(
   step: ScenarioStep,
-  scenario: ScenarioDocument,
-  transport: McpTransportClient,
+  transport: McpTransport,
+  vars: Record<string, string>,
+  redactRules: Scenario['redact']
 ): Promise<StepResult> {
-  const retries = step.retries ?? scenario.defaults?.retries ?? { max: 0, backoff_ms: 0 };
-  const timeoutMs = step.timeout_ms ?? scenario.defaults?.timeout_ms ?? 30_000;
-  const totalAttempts = retries.max + 1;
+  const retries = step.retries ?? DEFAULT_RETRIES;
+  const timeoutMs = step.timeout_ms ?? DEFAULT_TIMEOUT_MS;
 
-  let attempts = 0;
-  let result: ToolCallResult = {};
-  const startedAt = Date.now();
+  let lastError: string | undefined;
+  let lastOutput: unknown;
+  let lastMatchResults: MatchResult[] | undefined;
+  let attemptsUsed = 0;
 
-  while (attempts < totalAttempts) {
-    attempts += 1;
-    result = await transport.callTool(step.tool, step.input, timeoutMs);
-    if (!result.error || !result.error.retriable || attempts >= totalAttempts) {
-      break;
+  const stepStart = Date.now();
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    attemptsUsed = attempt;
+    try {
+      // Interpolate input variables
+      const interpolatedInput = interpolateObject(
+        step.input,
+        vars
+      ) as Record<string, unknown>;
+
+      const result = await transport.callTool(
+        step.tool,
+        interpolatedInput,
+        timeoutMs
+      );
+
+      lastOutput = result.content;
+
+      // Apply expectations
+      if (step.expect && step.expect.length > 0) {
+        const { pass, results } = matchAllExpectations(
+          result.content,
+          step.expect
+        );
+        lastMatchResults = results;
+
+        if (!pass) {
+          lastError = results
+            .filter((r) => !r.pass)
+            .map((r) => r.message)
+            .join('\n');
+          // Retry on expectation failure
+          continue;
+        }
+      }
+
+      // Step passed on this attempt
+      const redactedOutput = applyRedactions(lastOutput, redactRules ?? []);
+      return {
+        name: step.name,
+        tool: step.tool,
+        pass: true,
+        skipped: false,
+        durationMs: Date.now() - stepStart,
+        retries: attempt,
+        matchResults: lastMatchResults,
+        output: redactedOutput,
+      };
+    } catch (err) {
+      lastError = (err as Error).message;
+      attemptsUsed = attempt;
+      // Continue to next retry
     }
-    await sleep(retries.backoff_ms);
   }
 
+  // All attempts exhausted
+  const redactedOutput = applyRedactions(lastOutput, redactRules ?? []);
   return {
-    step: step.name,
-    attempts,
-    duration_ms: Date.now() - startedAt,
-    result,
+    name: step.name,
+    tool: step.tool,
+    pass: false,
+    skipped: false,
+    durationMs: Date.now() - stepStart,
+    retries: attemptsUsed,
+    error: lastError,
+    matchResults: lastMatchResults,
+    output: redactedOutput,
   };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

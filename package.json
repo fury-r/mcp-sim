@@ -1,28 +1,51 @@
 {
   "name": "mcp-mock-sim",
-  "version": "0.1.0",
-  "description": "CLI to run, record, and replay MCP tool-call scenarios.",
-  "license": "MIT",
-  "private": false,
-  "type": "commonjs",
-  "files": [
-    "src",
-    "examples",
-    "README.md"
-  ],
+  "version": "1.0.0",
+  "description": "CLI tool for running, recording and replaying MCP tool-call scenarios",
+  "main": "dist/cli.js",
+  "bin": {
+    "mcp-mock-sim": "./dist/cli.js"
+  },
   "scripts": {
-    "lint": "node -e \"console.log('No linter configured yet')\"",
-    "build": "node -e \"console.log('No build step configured yet')\"",
-    "test": "node -e \"console.log('No tests configured yet')\""
-  },
-  "publishConfig": {
-    "access": "public"
-  },
-  "engines": {
-    "node": ">=18"
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "start": "ts-node src/cli.ts",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "lint": "eslint src --ext .ts",
+    "prepublishOnly": "npm run build"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/fury-r/mcp-sim.git"
+    "url": "git+https://github.com/fury-r/mcp-sim.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/fury-r/mcp-sim/issues"
+  },
+  "homepage": "https://github.com/fury-r/mcp-sim#readme",
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^25.5.0",
+    "@typescript-eslint/eslint-plugin": "^8.57.0",
+    "@typescript-eslint/parser": "^8.57.0",
+    "eslint": "^10.0.3",
+    "jest": "^30.3.0",
+    "ts-jest": "^29.4.6",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "ajv": "^8.18.0",
+    "ajv-formats": "^3.0.1",
+    "axios": "^1.13.5",
+    "chalk": "^5.6.2",
+    "commander": "^14.0.3",
+    "js-yaml": "^4.1.1",
+    "ora": "^9.3.0"
   }
 }

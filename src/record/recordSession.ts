@@ -1,82 +1,100 @@
-import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { ToolCallResult } from "../runner/runScenario";
+/**
+ * Record session: intercepts MCP tool calls and saves them to fixture files.
+ */
 
-export interface FixtureRecord {
-  metadata: {
-    timestamp: string;
-    duration_ms: number;
-    server: string;
-    tool: string;
-    request_hash: string;
-  };
-  request: unknown;
-  response: unknown;
-  error: ToolCallResult["error"] | null;
-}
+import type { McpTransport, McpToolCallResult } from '../transport/index';
+import { applyRedactions } from '../redactor/index';
+import { DEFAULT_REDACT_RULES } from '../redactor/index';
+import { saveFixture, computeHash } from '../fixtures/index';
+import type { RedactRule } from '../scenario/schema';
 
-export interface FixtureManifest {
-  version: 1;
-  created_at: string;
-  entries: Record<string, string>;
-}
-
-export interface RecordSessionOptions {
-  outDir: string;
+export interface RecordOptions {
+  /** Directory to write fixture files into */
+  fixturesDir: string;
+  /** Redaction rules (merged with defaults) */
+  redactRules?: RedactRule[];
+  /** Server identity string for metadata */
   serverIdentity: string;
 }
 
-export class RecordSession {
-  private readonly outDir: string;
-  private readonly serverIdentity: string;
-  private manifest: FixtureManifest = {
-    version: 1,
-    created_at: new Date().toISOString(),
-    entries: {},
-  };
+/**
+ * A recording transport wraps a real transport and saves every
+ * tool call (redacted) to the fixtures directory.
+ */
+export class RecordingTransport implements McpTransport {
+  private readonly rules: RedactRule[];
 
-  constructor(options: RecordSessionOptions) {
-    this.outDir = options.outDir;
-    this.serverIdentity = options.serverIdentity;
+  constructor(
+    private readonly inner: McpTransport,
+    private readonly opts: RecordOptions
+  ) {
+    this.rules = [...DEFAULT_REDACT_RULES, ...(opts.redactRules ?? [])];
   }
 
-  async writeToolCall(params: {
-    tool: string;
-    input: unknown;
-    result: ToolCallResult;
-    durationMs: number;
-  }): Promise<void> {
-    const requestHash = hashRequest(params.tool, params.input);
-    const relativePath = join(params.tool, `${requestHash}.json`);
-    const absolutePath = join(this.outDir, relativePath);
-    const record: FixtureRecord = {
-      metadata: {
-        timestamp: new Date().toISOString(),
-        duration_ms: params.durationMs,
-        server: this.serverIdentity,
-        tool: params.tool,
-        request_hash: requestHash,
-      },
-      request: params.input,
-      response: params.result.output ?? null,
-      error: params.result.error ?? null,
-    };
+  async callTool(
+    name: string,
+    args: Record<string, unknown>,
+    timeoutMs?: number
+  ): Promise<McpToolCallResult> {
+    const start = Date.now();
+    let result: McpToolCallResult | null = null;
+    let errorMsg: string | undefined;
 
-    await mkdir(dirname(absolutePath), { recursive: true });
-    await writeFile(absolutePath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
-    // Hash-identical requests are intentionally deduplicated into one fixture path.
-    this.manifest.entries[`${params.tool}:${requestHash}`] = relativePath;
+    try {
+      result = await this.inner.callTool(name, args, timeoutMs);
+    } catch (err) {
+      errorMsg = (err as Error).message;
+    }
+
+    const durationMs = Date.now() - start;
+
+    const redactedInput = applyRedactions(args, this.rules);
+    const redactedOutput = result
+      ? applyRedactions(result.content, this.rules)
+      : null;
+
+    const hash = computeHash(name, redactedInput);
+
+    saveFixture(this.opts.fixturesDir, {
+      hash,
+      timestamp: new Date().toISOString(),
+      durationMs,
+      serverIdentity: this.opts.serverIdentity,
+      tool: name,
+      redactedInput,
+      redactedOutput,
+      error: errorMsg,
+    });
+
+    if (errorMsg) throw new Error(errorMsg);
+    return result!;
   }
 
-  async flushManifest(): Promise<void> {
-    const manifestPath = join(this.outDir, "manifest.json");
-    await mkdir(this.outDir, { recursive: true });
-    await writeFile(manifestPath, `${JSON.stringify(this.manifest, null, 2)}\n`, "utf8");
+  async close(): Promise<void> {
+    await this.inner.close();
   }
 }
 
-function hashRequest(tool: string, input: unknown): string {
-  const payload = JSON.stringify({ tool, input });
-  return createHash("sha256").update(payload).digest("hex");
+/**
+ * Run a recording session: execute the provided tool calls one by one,
+ * persisting each response as a fixture.
+ *
+ * `toolCalls` is an array of { tool, args } pairs to issue.
+ */
+export async function recordSession(
+  transport: McpTransport,
+  toolCalls: Array<{ tool: string; args: Record<string, unknown> }>,
+  opts: RecordOptions
+): Promise<void> {
+  const recording = new RecordingTransport(transport, opts);
+
+  for (const { tool, args } of toolCalls) {
+    try {
+      await recording.callTool(tool, args);
+    } catch {
+      // Errors are already saved to fixtures; continue recording remaining calls.
+    }
+  }
+
+  await recording.close();
 }
