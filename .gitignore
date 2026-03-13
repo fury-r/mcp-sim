@@ -3,5 +3,5 @@ dist/
 coverage/
 *.js.map
 .env
-fixtures/
+/fixtures/
 *.log
