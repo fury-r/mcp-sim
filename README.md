@@ -1,4 +1,4 @@
-# mcp-sim (`mcp-mock-sim`)
+# mcp-mock-sim (repository: `fury-r/mcp-sim`)
 
 CLI for running, recording, replaying, and validating MCP tool-call scenarios.
 
