@@ -25,6 +25,30 @@ interface FixtureManifest {
 
 const MANIFEST_NAME = 'manifest.json';
 
+function parseJsonFile(filePath: string): unknown {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+  } catch (err) {
+    throw new Error(`Invalid JSON in fixture file: ${filePath} (${(err as Error).message})`);
+  }
+}
+
+function isFixtureEntry(value: unknown): value is FixtureEntry {
+  if (value === null || typeof value !== 'object') {
+    return false;
+  }
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry.hash === 'string' &&
+    typeof entry.timestamp === 'string' &&
+    typeof entry.durationMs === 'number' &&
+    typeof entry.serverIdentity === 'string' &&
+    typeof entry.tool === 'string' &&
+    'redactedInput' in entry &&
+    'redactedOutput' in entry
+  );
+}
+
 function stableStringify(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(stableStringify).join(',')}]`;
@@ -59,11 +83,22 @@ export function loadManifest(fixturesDir: string): FixtureManifest {
     return { version: '1', entries: [] };
   }
 
-  const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as FixtureManifest;
-  return {
-    version: parsed.version ?? '1',
-    entries: parsed.entries ?? [],
-  };
+  const parsed = parseJsonFile(filePath) as FixtureManifest;
+  if (
+    typeof parsed.version !== 'string' ||
+    !Array.isArray(parsed.entries) ||
+    parsed.entries.some(
+      (entry) =>
+        entry === null ||
+        typeof entry !== 'object' ||
+        typeof (entry as ManifestEntry).hash !== 'string' ||
+        typeof (entry as ManifestEntry).tool !== 'string'
+    )
+  ) {
+    throw new Error(`Invalid fixture manifest format: ${filePath}`);
+  }
+
+  return parsed;
 }
 
 export function saveFixture(fixturesDir: string, entry: FixtureEntry): void {
@@ -83,7 +118,12 @@ export function loadFixture(fixturesDir: string, hash: string): FixtureEntry | n
     return null;
   }
 
-  return JSON.parse(fs.readFileSync(filePath, 'utf8')) as FixtureEntry;
+  const parsed = parseJsonFile(filePath);
+  if (!isFixtureEntry(parsed)) {
+    throw new Error(`Invalid fixture format: ${filePath}`);
+  }
+
+  return parsed;
 }
 
 export function lookupFixture(
