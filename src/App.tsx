@@ -39,6 +39,9 @@ type GuideStep = {
   focus: string
 }
 
+type CurvesViewMode = 'sliders' | 'graph'
+type CurveGraphTab = 'master' | 'red' | 'green' | 'blue'
+
 const controlGroups: Record<string, ControlConfig[]> = {
   basicControls: [
     { key: 'exposure', label: 'Exposure', min: -100, max: 100, step: 1 },
@@ -127,6 +130,13 @@ const CURVE_SCALE = {
 }
 
 const GRAIN_INTENSITY_SCALE = 0.9
+const CURVE_GRAPH_SAMPLES = 32
+const curveGraphTabs: { key: CurveGraphTab; label: string; color: string }[] = [
+  { key: 'master', label: 'Master', color: '#e5e7eb' },
+  { key: 'red', label: 'R', color: '#ef4444' },
+  { key: 'green', label: 'G', color: '#22c55e' },
+  { key: 'blue', label: 'B', color: '#3b82f6' },
+]
 
 function clamp(value: number): number {
   return Math.max(0, Math.min(255, value))
@@ -215,6 +225,26 @@ function getRegionAdjustment(
   return { sat: state.blueSat / 100, lum: state.blueLum / 100 }
 }
 
+function getCurveGraphValues(tab: CurveGraphTab, state: EditorState): [number, number, number] {
+  if (tab === 'master') return [state.curveShadows, state.curveMidtones, state.curveHighlights]
+  if (tab === 'red') return [state.curveRed, state.curveRed, state.curveRed]
+  if (tab === 'green') return [state.curveGreen, state.curveGreen, state.curveGreen]
+  return [state.curveBlue, state.curveBlue, state.curveBlue]
+}
+
+function buildCurvePath(shadows: number, midtones: number, highlights: number): string {
+  const points: string[] = []
+  for (let i = 0; i <= CURVE_GRAPH_SAMPLES; i += 1) {
+    const ratio = i / CURVE_GRAPH_SAMPLES
+    const input = ratio * 255
+    const output = applyCurve(input, shadows, midtones, highlights)
+    const x = ratio * 100
+    const y = 100 - (output / 255) * 100
+    points.push(`${i === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${y.toFixed(2)}`)
+  }
+  return points.join(' ')
+}
+
 function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const sourceCanvasRef = useRef<HTMLCanvasElement>(document.createElement('canvas'))
@@ -222,8 +252,19 @@ function App() {
   const [imageLoaded, setImageLoaded] = useState(false)
   const [guideIndex, setGuideIndex] = useState(0)
   const [noticeMessage, setNoticeMessage] = useState('')
+  const [curvesViewMode, setCurvesViewMode] = useState<CurvesViewMode>('sliders')
+  const [curveGraphTab, setCurveGraphTab] = useState<CurveGraphTab>('master')
+  const [isDragOver, setIsDragOver] = useState(false)
 
   const currentGuide = useMemo(() => guideSteps[guideIndex], [guideIndex])
+  const [curveShadows, curveMidtones, curveHighlights] = useMemo(
+    () => getCurveGraphValues(curveGraphTab, editorState),
+    [curveGraphTab, editorState],
+  )
+  const curvePath = useMemo(
+    () => buildCurvePath(curveShadows, curveMidtones, curveHighlights),
+    [curveShadows, curveMidtones, curveHighlights],
+  )
 
   useEffect(() => {
     const focusTarget = document.getElementById(currentGuide.focus)
@@ -332,10 +373,11 @@ function App() {
     }
   }, [editorState, imageLoaded])
 
-  const onUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
-
+  const loadImageFile = (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setNoticeMessage('Please drop or upload an image file.')
+      return
+    }
     const image = new Image()
     const objectUrl = URL.createObjectURL(file)
 
@@ -368,6 +410,31 @@ function App() {
     }
 
     image.src = objectUrl
+  }
+
+  const onUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    loadImageFile(file)
+  }
+
+  const onDragOver = (event: React.DragEvent<HTMLElement>) => {
+    event.preventDefault()
+    if (!isDragOver) setIsDragOver(true)
+  }
+
+  const onDragLeave = (event: React.DragEvent<HTMLElement>) => {
+    event.preventDefault()
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+    setIsDragOver(false)
+  }
+
+  const onDrop = (event: React.DragEvent<HTMLElement>) => {
+    event.preventDefault()
+    setIsDragOver(false)
+    const file = event.dataTransfer.files?.[0]
+    if (!file) return
+    loadImageFile(file)
   }
 
   const updateControl = (key: keyof EditorState, value: number) => {
@@ -421,12 +488,12 @@ function App() {
 
       <main className="workspace">
         <section className="preview-panel card">
-          <div className="canvas-frame">
+          <div className={`canvas-frame ${isDragOver ? 'is-drag-over' : ''}`} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
             <canvas ref={canvasRef} width={1280} height={720} aria-label="Photo preview canvas" />
             {!imageLoaded && (
               <div className="empty-state">
                 <h2>Start with a photo</h2>
-                <p>Upload an image to begin making adjustments.</p>
+                <p>Upload or drag and drop an image to begin making adjustments.</p>
               </div>
             )}
           </div>
@@ -459,23 +526,87 @@ function App() {
 
           <details id="curvesSection">
             <summary>Curves</summary>
-            <div className="control-grid">
-              {controlGroups.curvesControls.map((control) => (
-                <div className="control-row" key={control.key}>
-                  <label htmlFor={control.key}>{control.label}</label>
-                  <strong>{editorState[control.key]}</strong>
-                  <input
-                    id={control.key}
-                    type="range"
-                    min={control.min}
-                    max={control.max}
-                    step={control.step}
-                    value={editorState[control.key]}
-                    onChange={(event) => updateControl(control.key, Number(event.target.value))}
-                  />
-                </div>
-              ))}
+            <div className="curves-view-toggle" role="tablist" aria-label="Curves view mode">
+              <button
+                type="button"
+                className={`mini-tab ${curvesViewMode === 'sliders' ? 'active' : ''}`}
+                onClick={() => setCurvesViewMode('sliders')}
+              >
+                Sliders
+              </button>
+              <button
+                type="button"
+                className={`mini-tab ${curvesViewMode === 'graph' ? 'active' : ''}`}
+                onClick={() => setCurvesViewMode('graph')}
+              >
+                Graph
+              </button>
             </div>
+            {curvesViewMode === 'sliders' ? (
+              <div className="control-grid">
+                {controlGroups.curvesControls.map((control) => (
+                  <div className="control-row" key={control.key}>
+                    <label htmlFor={control.key}>{control.label}</label>
+                    <strong>{editorState[control.key]}</strong>
+                    <input
+                      id={control.key}
+                      type="range"
+                      min={control.min}
+                      max={control.max}
+                      step={control.step}
+                      value={editorState[control.key]}
+                      onChange={(event) => updateControl(control.key, Number(event.target.value))}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="curves-graph-wrap">
+                <div className="curves-tabs" role="tablist" aria-label="Curve channel tabs">
+                  {curveGraphTabs.map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      className={`mini-tab ${curveGraphTab === tab.key ? 'active' : ''}`}
+                      onClick={() => setCurveGraphTab(tab.key)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <svg className="curve-graph" viewBox="0 0 100 100" aria-label={`${curveGraphTab} curve graph`}>
+                  <line x1="0" y1="100" x2="100" y2="0" className="curve-graph-base" />
+                  <path d={curvePath} className="curve-graph-line" style={{ color: curveGraphTabs.find((tab) => tab.key === curveGraphTab)?.color }} />
+                </svg>
+                <div className="control-grid">
+                  {(curveGraphTab === 'master'
+                    ? controlGroups.curvesControls.slice(0, 3)
+                    : controlGroups.curvesControls.filter((control) =>
+                        control.key ===
+                        (curveGraphTab === 'red'
+                          ? 'curveRed'
+                          : curveGraphTab === 'green'
+                            ? 'curveGreen'
+                            : 'curveBlue'),
+                      )
+                  ).map((control) => (
+                    <div className="control-row" key={control.key}>
+                      <label htmlFor={`graph-${control.key}`}>{control.label}</label>
+                      <strong>{editorState[control.key]}</strong>
+                      <input
+                        id={`graph-${control.key}`}
+                        type="range"
+                        min={control.min}
+                        max={control.max}
+                        step={control.step}
+                        value={editorState[control.key]}
+                        onChange={(event) => updateControl(control.key, Number(event.target.value))}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </details>
 
           <details id="hslSection">
