@@ -176,6 +176,8 @@ const CURVE_SCALE = {
 
 const GRAIN_INTENSITY_SCALE = 0.9
 const GRAIN_NOISE_LUT_SIZE = 1024
+const GRAIN_HASH_X_PRIME = 73856093
+const GRAIN_HASH_Y_PRIME = 19349663
 const GRAIN_NOISE_LUT = new Float32Array(GRAIN_NOISE_LUT_SIZE)
 for (let index = 0; index < GRAIN_NOISE_LUT_SIZE; index += 1) {
   GRAIN_NOISE_LUT[index] = Math.random() - 0.5
@@ -867,7 +869,11 @@ function App() {
         }
 
         if (editorState.grain > 0) {
-          const noise = GRAIN_NOISE_LUT[(i >> 2) % GRAIN_NOISE_LUT_SIZE] * editorState.grain * GRAIN_INTENSITY_SCALE
+          const pixelIndex = i >> 2
+          const x = pixelIndex % canvas.width
+          const y = (pixelIndex / canvas.width) | 0
+          const noiseLutIndex = ((x * GRAIN_HASH_X_PRIME) ^ (y * GRAIN_HASH_Y_PRIME)) & (GRAIN_NOISE_LUT_SIZE - 1)
+          const noise = GRAIN_NOISE_LUT[noiseLutIndex] * editorState.grain * GRAIN_INTENSITY_SCALE
           r += noise
           g += noise
           b += noise
