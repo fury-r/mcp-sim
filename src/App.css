@@ -448,4 +448,8 @@ details[open] summary {
     max-height: 42vh;
     overflow: auto;
   }
+
+  .mobile-sheet-translucent {
+    background: rgba(17, 24, 39, 0.62);
+  }
 }
