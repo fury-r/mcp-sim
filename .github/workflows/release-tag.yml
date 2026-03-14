@@ -1,6 +1,9 @@
 name: Release Tag
 
 on:
+  push:
+    branches:
+      - master
   workflow_dispatch:
     inputs:
       bump:
@@ -20,8 +23,15 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-tag-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   tag:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/master' && github.actor != 'github-actions[bot]')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -46,16 +56,20 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_BUMP: ${{ inputs.bump }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           if [ ! -f package.json ]; then
             echo "package.json is required for release tagging."
             exit 1
           fi
 
-          if [ -n "$INPUT_VERSION" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_VERSION" ]; then
             npm version "$INPUT_VERSION" --no-git-tag-version
-          else
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_BUMP" ]; then
             npm version "$INPUT_BUMP" --no-git-tag-version
+          else
+            # Automatic runs default to patch increments.
+            npm version patch --no-git-tag-version
           fi
 
           VERSION="$(node -p "require('./package.json').version")"
