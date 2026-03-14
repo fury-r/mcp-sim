@@ -175,6 +175,11 @@ const CURVE_SCALE = {
 }
 
 const GRAIN_INTENSITY_SCALE = 0.9
+const GRAIN_NOISE_LUT_SIZE = 1024
+const GRAIN_NOISE_LUT = new Float32Array(GRAIN_NOISE_LUT_SIZE)
+for (let index = 0; index < GRAIN_NOISE_LUT_SIZE; index += 1) {
+  GRAIN_NOISE_LUT[index] = Math.random() - 0.5
+}
 const MAX_EDIT_HISTORY = 100
 const CURVE_GRAPH_SAMPLES = 32
 const CURVE_POINT_MIN_GAP = 0.02
@@ -782,117 +787,120 @@ function App() {
   useEffect(() => {
     if (!imageLoaded) return
 
-    const canvas = canvasRef.current
-    const sourceCanvas = sourceCanvasRef.current
-    if (!canvas) return
+    const frameId = window.requestAnimationFrame(() => {
+      const canvas = canvasRef.current
+      const sourceCanvas = sourceCanvasRef.current
+      if (!canvas) return
 
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })
-    const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true })
-    if (!ctx || !sourceCtx) return
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
+      const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true })
+      if (!ctx || !sourceCtx) return
 
-    const cropX = clamp01(cropState.x / 100)
-    const cropY = clamp01(cropState.y / 100)
-    const cropWidth = clamp01(cropState.width / 100)
-    const cropHeight = clamp01(cropState.height / 100)
-    const sx = Math.round(cropX * sourceCanvas.width)
-    const sy = Math.round(cropY * sourceCanvas.height)
-    const sw = Math.max(1, Math.round(cropWidth * sourceCanvas.width))
-    const sh = Math.max(1, Math.round(cropHeight * sourceCanvas.height))
+      const cropX = clamp01(cropState.x / 100)
+      const cropY = clamp01(cropState.y / 100)
+      const cropWidth = clamp01(cropState.width / 100)
+      const cropHeight = clamp01(cropState.height / 100)
+      const sx = Math.round(cropX * sourceCanvas.width)
+      const sy = Math.round(cropY * sourceCanvas.height)
+      const sw = Math.max(1, Math.round(cropWidth * sourceCanvas.width))
+      const sh = Math.max(1, Math.round(cropHeight * sourceCanvas.height))
 
-    ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
-    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-    const data = imageData.data
+      ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      const data = imageData.data
 
-    const exposureFactor = Math.pow(2, editorState.exposure / 100)
-    const contrastFactor = (259 * (editorState.contrast + 255)) / (255 * (259 - editorState.contrast))
-    const saturationFactor = 1 + editorState.saturation / 100
+      const exposureFactor = Math.pow(2, editorState.exposure / 100)
+      const contrastFactor = (259 * (editorState.contrast + 255)) / (255 * (259 - editorState.contrast))
+      const saturationFactor = 1 + editorState.saturation / 100
 
-    for (let i = 0; i < data.length; i += 4) {
-      let r = data[i] * exposureFactor
-      let g = data[i + 1] * exposureFactor
-      let b = data[i + 2] * exposureFactor
+      for (let i = 0; i < data.length; i += 4) {
+        let r = data[i] * exposureFactor
+        let g = data[i + 1] * exposureFactor
+        let b = data[i + 2] * exposureFactor
 
-      r += editorState.brightness
-      g += editorState.brightness
-      b += editorState.brightness
+        r += editorState.brightness
+        g += editorState.brightness
+        b += editorState.brightness
 
-      r = contrastFactor * (r - 128) + 128
-      g = contrastFactor * (g - 128) + 128
-      b = contrastFactor * (b - 128) + 128
+        r = contrastFactor * (r - 128) + 128
+        g = contrastFactor * (g - 128) + 128
+        b = contrastFactor * (b - 128) + 128
 
-      r += editorState.temperature * 0.55
-      b -= editorState.temperature * 0.55
-      g += editorState.tint * 0.3
+        r += editorState.temperature * 0.55
+        b -= editorState.temperature * 0.55
+        g += editorState.tint * 0.3
 
-      const avg = (r + g + b) / 3
-      r = avg + (r - avg) * saturationFactor
-      g = avg + (g - avg) * saturationFactor
-      b = avg + (b - avg) * saturationFactor
+        const avg = (r + g + b) / 3
+        r = avg + (r - avg) * saturationFactor
+        g = avg + (g - avg) * saturationFactor
+        b = avg + (b - avg) * saturationFactor
 
-      r = applyCurve(r, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
-      g = applyCurve(g, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
-      b = applyCurve(b, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
-      r = applyCurvePoints(r, curvePointsByTab.master)
-      g = applyCurvePoints(g, curvePointsByTab.master)
-      b = applyCurvePoints(b, curvePointsByTab.master)
+        r = applyCurve(r, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
+        g = applyCurve(g, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
+        b = applyCurve(b, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
+        r = applyCurvePoints(r, curvePointsByTab.master)
+        g = applyCurvePoints(g, curvePointsByTab.master)
+        b = applyCurvePoints(b, curvePointsByTab.master)
 
-      r = applyCurve(r, editorState.curveRed, editorState.curveRed, editorState.curveRed)
-      g = applyCurve(g, editorState.curveGreen, editorState.curveGreen, editorState.curveGreen)
-      b = applyCurve(b, editorState.curveBlue, editorState.curveBlue, editorState.curveBlue)
-      r = applyCurvePoints(r, curvePointsByTab.red)
-      g = applyCurvePoints(g, curvePointsByTab.green)
-      b = applyCurvePoints(b, curvePointsByTab.blue)
+        r = applyCurve(r, editorState.curveRed, editorState.curveRed, editorState.curveRed)
+        g = applyCurve(g, editorState.curveGreen, editorState.curveGreen, editorState.curveGreen)
+        b = applyCurve(b, editorState.curveBlue, editorState.curveBlue, editorState.curveBlue)
+        r = applyCurvePoints(r, curvePointsByTab.red)
+        g = applyCurvePoints(g, curvePointsByTab.green)
+        b = applyCurvePoints(b, curvePointsByTab.blue)
 
-      let [h, s, l] = rgbToHsl(clamp(r), clamp(g), clamp(b))
-      h += editorState.hueShift
+        let [h, s, l] = rgbToHsl(clamp(r), clamp(g), clamp(b))
+        h += editorState.hueShift
 
-      const region = getRegionAdjustment(h, editorState)
-      s = Math.max(0, Math.min(1, s * (1 + region.sat)))
-      l = Math.max(0, Math.min(1, l + region.lum * 0.2))
+        const region = getRegionAdjustment(h, editorState)
+        s = Math.max(0, Math.min(1, s * (1 + region.sat)))
+        l = Math.max(0, Math.min(1, l + region.lum * 0.2))
 
-      ;[r, g, b] = hslToRgb(h, s, l)
+        ;[r, g, b] = hslToRgb(h, s, l)
 
-      if (editorState.sharpen > 0) {
-        const sharpenAvg = (r + g + b) / 3
-        const sharpenFactor = 1 + editorState.sharpen / 200
-        r = clamp((r - sharpenAvg) * sharpenFactor + sharpenAvg)
-        g = clamp((g - sharpenAvg) * sharpenFactor + sharpenAvg)
-        b = clamp((b - sharpenAvg) * sharpenFactor + sharpenAvg)
+        if (editorState.sharpen > 0) {
+          const sharpenAvg = (r + g + b) / 3
+          const sharpenFactor = 1 + editorState.sharpen / 200
+          r = clamp((r - sharpenAvg) * sharpenFactor + sharpenAvg)
+          g = clamp((g - sharpenAvg) * sharpenFactor + sharpenAvg)
+          b = clamp((b - sharpenAvg) * sharpenFactor + sharpenAvg)
+        }
+
+        if (editorState.grain > 0) {
+          const noise = GRAIN_NOISE_LUT[(i >> 2) % GRAIN_NOISE_LUT_SIZE] * editorState.grain * GRAIN_INTENSITY_SCALE
+          r += noise
+          g += noise
+          b += noise
+        }
+
+        data[i] = clamp(r)
+        data[i + 1] = clamp(g)
+        data[i + 2] = clamp(b)
       }
 
-      if (editorState.grain > 0) {
-        const noise = (Math.random() - 0.5) * editorState.grain * GRAIN_INTENSITY_SCALE
-        r += noise
-        g += noise
-        b += noise
+      smoothBlemishes(data, canvas.width, canvas.height, blemishes)
+      applyPatchStamps(data, canvas.width, canvas.height, patches)
+
+      if (editorState.vignette > 0) {
+        const gradient = ctx.createRadialGradient(
+          canvas.width / 2,
+          canvas.height / 2,
+          canvas.width * 0.1,
+          canvas.width / 2,
+          canvas.height / 2,
+          canvas.width * 0.75,
+        )
+        gradient.addColorStop(0, 'rgba(0,0,0,0)')
+        gradient.addColorStop(1, `rgba(0,0,0,${editorState.vignette / 100})`)
+
+        ctx.putImageData(imageData, 0, 0)
+        ctx.fillStyle = gradient
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+      } else {
+        ctx.putImageData(imageData, 0, 0)
       }
-
-      data[i] = clamp(r)
-      data[i + 1] = clamp(g)
-      data[i + 2] = clamp(b)
-    }
-
-    smoothBlemishes(data, canvas.width, canvas.height, blemishes)
-    applyPatchStamps(data, canvas.width, canvas.height, patches)
-
-    if (editorState.vignette > 0) {
-      const gradient = ctx.createRadialGradient(
-        canvas.width / 2,
-        canvas.height / 2,
-        canvas.width * 0.1,
-        canvas.width / 2,
-        canvas.height / 2,
-        canvas.width * 0.75,
-      )
-      gradient.addColorStop(0, 'rgba(0,0,0,0)')
-      gradient.addColorStop(1, `rgba(0,0,0,${editorState.vignette / 100})`)
-
-      ctx.putImageData(imageData, 0, 0)
-      ctx.fillStyle = gradient
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-    } else {
-      ctx.putImageData(imageData, 0, 0)
-    }
+    })
+    return () => window.cancelAnimationFrame(frameId)
   }, [blemishes, cropState, curvePointsByTab, editorState, imageLoaded, patches])
 
   useEffect(() => {
