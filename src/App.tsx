@@ -137,6 +137,9 @@ const curveGraphTabs: { key: CurveGraphTab; label: string; color: string }[] = [
   { key: 'green', label: 'G', color: '#22c55e' },
   { key: 'blue', label: 'B', color: '#3b82f6' },
 ]
+const curveGraphTabColors = Object.fromEntries(
+  curveGraphTabs.map((tab) => [tab.key, tab.color]),
+) as Record<CurveGraphTab, string>
 
 function clamp(value: number): number {
   return Math.max(0, Math.min(255, value))
@@ -245,6 +248,13 @@ function buildCurvePath(shadows: number, midtones: number, highlights: number): 
   return points.join(' ')
 }
 
+function getCurveControlsForTab(tab: CurveGraphTab): ControlConfig[] {
+  if (tab === 'master') return controlGroups.curvesControls.slice(0, 3)
+  const controlKey: keyof EditorState =
+    tab === 'red' ? 'curveRed' : tab === 'green' ? 'curveGreen' : 'curveBlue'
+  return controlGroups.curvesControls.filter((control) => control.key === controlKey)
+}
+
 function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const sourceCanvasRef = useRef<HTMLCanvasElement>(document.createElement('canvas'))
@@ -265,6 +275,7 @@ function App() {
     () => buildCurvePath(curveShadows, curveMidtones, curveHighlights),
     [curveShadows, curveMidtones, curveHighlights],
   )
+  const curveControls = useMemo(() => getCurveControlsForTab(curveGraphTab), [curveGraphTab])
 
   useEffect(() => {
     const focusTarget = document.getElementById(currentGuide.focus)
@@ -375,7 +386,7 @@ function App() {
 
   const loadImageFile = (file: File) => {
     if (!file.type.startsWith('image/')) {
-      setNoticeMessage('Please drop or upload an image file.')
+      setNoticeMessage('Please upload an image file.')
       return
     }
     const image = new Image()
@@ -529,6 +540,8 @@ function App() {
             <div className="curves-view-toggle" role="tablist" aria-label="Curves view mode">
               <button
                 type="button"
+                role="tab"
+                aria-selected={curvesViewMode === 'sliders'}
                 className={`mini-tab ${curvesViewMode === 'sliders' ? 'active' : ''}`}
                 onClick={() => setCurvesViewMode('sliders')}
               >
@@ -536,6 +549,8 @@ function App() {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={curvesViewMode === 'graph'}
                 className={`mini-tab ${curvesViewMode === 'graph' ? 'active' : ''}`}
                 onClick={() => setCurvesViewMode('graph')}
               >
@@ -567,6 +582,8 @@ function App() {
                     <button
                       key={tab.key}
                       type="button"
+                      role="tab"
+                      aria-selected={curveGraphTab === tab.key}
                       className={`mini-tab ${curveGraphTab === tab.key ? 'active' : ''}`}
                       onClick={() => setCurveGraphTab(tab.key)}
                     >
@@ -576,20 +593,10 @@ function App() {
                 </div>
                 <svg className="curve-graph" viewBox="0 0 100 100" aria-label={`${curveGraphTab} curve graph`}>
                   <line x1="0" y1="100" x2="100" y2="0" className="curve-graph-base" />
-                  <path d={curvePath} className="curve-graph-line" style={{ color: curveGraphTabs.find((tab) => tab.key === curveGraphTab)?.color }} />
+                  <path d={curvePath} className="curve-graph-line" style={{ color: curveGraphTabColors[curveGraphTab] }} />
                 </svg>
                 <div className="control-grid">
-                  {(curveGraphTab === 'master'
-                    ? controlGroups.curvesControls.slice(0, 3)
-                    : controlGroups.curvesControls.filter((control) =>
-                        control.key ===
-                        (curveGraphTab === 'red'
-                          ? 'curveRed'
-                          : curveGraphTab === 'green'
-                            ? 'curveGreen'
-                            : 'curveBlue'),
-                      )
-                  ).map((control) => (
+                  {curveControls.map((control) => (
                     <div className="control-row" key={control.key}>
                       <label htmlFor={`graph-${control.key}`}>{control.label}</label>
                       <strong>{editorState[control.key]}</strong>
