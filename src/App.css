@@ -50,6 +50,12 @@ h1 {
   color: var(--muted);
 }
 
+.persist-hint {
+  margin: 0.35rem 0 0;
+  color: #fbbf24;
+  font-size: 0.88rem;
+}
+
 .actions {
   display: flex;
   gap: 0.6rem;
@@ -116,10 +122,96 @@ input[type='file'] {
   min-height: 300px;
 }
 
+.canvas-frame.is-drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.3) inset;
+}
+
 canvas {
   width: 100%;
   height: auto;
   display: block;
+}
+
+.crop-overlay,
+.retouch-overlay {
+  position: absolute;
+  inset: 0;
+}
+
+.crop-overlay {
+  pointer-events: none;
+}
+
+.crop-overlay.is-active {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+.crop-box {
+  position: absolute;
+  border: 2px solid rgba(56, 189, 248, 0.95);
+  background: rgba(56, 189, 248, 0.14);
+  box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.45);
+  touch-action: none;
+  cursor: move;
+}
+
+.crop-resize-handle {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2px solid #020617;
+  cursor: nwse-resize;
+}
+
+.retouch-overlay {
+  pointer-events: none;
+}
+
+.retouch-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+}
+
+.retouch-marker.blemish {
+  border: 1.5px solid rgba(16, 185, 129, 0.95);
+  background: rgba(16, 185, 129, 0.18);
+}
+
+.retouch-marker.patch-source,
+.retouch-marker.patch-target {
+  width: 10px;
+  height: 10px;
+}
+
+.retouch-marker.patch-source {
+  background: rgba(249, 115, 22, 0.95);
+}
+
+.retouch-marker.patch-target {
+  background: rgba(59, 130, 246, 0.95);
+}
+
+.retouch-marker.pending {
+  animation: pulse 1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.25);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
 }
 
 .empty-state {
@@ -147,6 +239,39 @@ canvas {
   align-content: start;
   max-height: calc(100vh - 6rem);
   overflow: auto;
+}
+
+.mobile-editor {
+  display: none;
+}
+
+.created-by {
+  margin-top: 1rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.created-by a {
+  color: var(--accent);
+}
+
+.mobile-sheet {
+  margin: 0.4rem 0.4rem 0.6rem;
+  border-radius: 0.9rem 0.9rem 0.4rem 0.4rem;
+}
+
+.mobile-sheet h2 {
+  margin: 0.4rem 0.75rem 0;
+  font-size: 0.95rem;
+}
+
+.mobile-tab-strip {
+  display: flex;
+  gap: 0.35rem;
+  overflow-x: auto;
+  padding: 0.4rem;
+  background: rgba(15, 23, 42, 0.95);
+  border-top: 1px solid var(--border);
 }
 
 details {
@@ -191,6 +316,77 @@ details[open] summary {
   accent-color: var(--accent);
 }
 
+.curves-view-toggle,
+.curves-tabs {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.6rem 0.75rem 0;
+}
+
+.mini-tab {
+  border: 1px solid var(--border);
+  background: rgba(2, 6, 23, 0.4);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.mini-tab.active {
+  border-color: transparent;
+  background: var(--accent);
+  color: #06131d;
+  font-weight: 700;
+}
+
+.curves-graph-wrap {
+  padding-bottom: 0.8rem;
+}
+
+.curve-graph {
+  width: calc(100% - 1.5rem);
+  margin: 0.55rem 0.75rem 0.4rem;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: rgba(2, 6, 23, 0.6);
+}
+
+.curve-graph-base {
+  stroke: rgba(148, 163, 184, 0.45);
+  stroke-width: 0.5;
+  stroke-dasharray: 1.6;
+}
+
+.curve-graph-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.curve-point {
+  fill: #e5e7eb;
+  stroke: #020617;
+  stroke-width: 0.35;
+  cursor: grab;
+}
+
+.graph-help {
+  margin: 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.retouch-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
 .guide-panel {
   border: 1px solid var(--border);
   border-radius: 0.7rem;
@@ -226,5 +422,30 @@ details[open] summary {
 
   .controls-panel {
     max-height: none;
+  }
+
+  .desktop-controls {
+    display: none;
+  }
+
+  .preview-panel {
+    margin-bottom: 7.25rem;
+  }
+
+  .mobile-editor {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    background: rgba(2, 6, 23, 0.92);
+    backdrop-filter: blur(4px);
+    border-top: 1px solid var(--border);
+  }
+
+  .mobile-sheet {
+    max-height: 42vh;
+    overflow: auto;
   }
 }
