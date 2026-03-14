@@ -753,7 +753,7 @@ function App() {
       const scale = Math.min(1, maxWidth / image.width)
       canvas.width = Math.round(image.width * scale)
       canvas.height = Math.round(image.height * scale)
-      const storageKeyParts = [file.name, `${file.size}`, `${file.lastModified}`, file.type, `${image.width}x${image.height}`]
+      const storageKeyParts = [file.name, `${file.size}`, `${file.lastModified}`, file.type]
       const storageKey = `${STORAGE_KEY_PREFIX}${storageKeyParts.map((part) => encodeURIComponent(part)).join('|')}`
 
       const fallbackCurvePoints = createDefaultCurvePoints()
@@ -943,6 +943,18 @@ function App() {
       next.height = Math.max(1, next.height)
       return next
     })
+  }
+
+  const setRetouchModeAndResetPatch = (mode: RetouchMode) => {
+    setRetouchMode(mode)
+    if (mode !== 'patch') setPendingPatchSource(null)
+  }
+
+  const clearBlemishes = () => setBlemishes([])
+
+  const clearPatches = () => {
+    setPatches([])
+    setPendingPatchSource(null)
   }
 
   const download = () => {
@@ -1167,27 +1179,21 @@ function App() {
                 <button
                   type="button"
                   className={`mini-tab ${retouchMode === 'none' ? 'active' : ''}`}
-                  onClick={() => {
-                    setRetouchMode('none')
-                    setPendingPatchSource(null)
-                  }}
+                  onClick={() => setRetouchModeAndResetPatch('none')}
                 >
                   Off
                 </button>
                 <button
                   type="button"
                   className={`mini-tab ${retouchMode === 'blemish' ? 'active' : ''}`}
-                  onClick={() => {
-                    setRetouchMode('blemish')
-                    setPendingPatchSource(null)
-                  }}
+                  onClick={() => setRetouchModeAndResetPatch('blemish')}
                 >
                   Blemish
                 </button>
                 <button
                   type="button"
                   className={`mini-tab ${retouchMode === 'patch' ? 'active' : ''}`}
-                  onClick={() => setRetouchMode('patch')}
+                  onClick={() => setRetouchModeAndResetPatch('patch')}
                 >
                   Patch
                 </button>
@@ -1223,17 +1229,10 @@ function App() {
                 destination.
               </p>
               <div className="retouch-actions">
-                <button className="btn" type="button" onClick={() => setBlemishes([])}>
+                <button className="btn" type="button" onClick={clearBlemishes}>
                   Clear Blemishes ({blemishes.length})
                 </button>
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() => {
-                    setPatches([])
-                    setPendingPatchSource(null)
-                  }}
-                >
+                <button className="btn" type="button" onClick={clearPatches}>
                   Clear Patches ({patches.length})
                 </button>
               </div>
@@ -1380,9 +1379,9 @@ function App() {
                   <h2>Retouch</h2>
                   <div className="control-grid">
                     <div className="retouch-actions" role="tablist" aria-label="Retouch mode">
-                      <button type="button" className={`mini-tab ${retouchMode === 'none' ? 'active' : ''}`} onClick={() => { setRetouchMode('none'); setPendingPatchSource(null) }}>Off</button>
-                      <button type="button" className={`mini-tab ${retouchMode === 'blemish' ? 'active' : ''}`} onClick={() => { setRetouchMode('blemish'); setPendingPatchSource(null) }}>Blemish</button>
-                      <button type="button" className={`mini-tab ${retouchMode === 'patch' ? 'active' : ''}`} onClick={() => setRetouchMode('patch')}>Patch</button>
+                      <button type="button" className={`mini-tab ${retouchMode === 'none' ? 'active' : ''}`} onClick={() => setRetouchModeAndResetPatch('none')}>Off</button>
+                      <button type="button" className={`mini-tab ${retouchMode === 'blemish' ? 'active' : ''}`} onClick={() => setRetouchModeAndResetPatch('blemish')}>Blemish</button>
+                      <button type="button" className={`mini-tab ${retouchMode === 'patch' ? 'active' : ''}`} onClick={() => setRetouchModeAndResetPatch('patch')}>Patch</button>
                     </div>
                     <div className="control-row">
                       <label htmlFor="m-blemishSize">Blemish Size</label>
@@ -1395,10 +1394,10 @@ function App() {
                       <input id="m-patchSize" type="range" min={1} max={100} step={1} value={patchSize} onChange={(event) => setPatchSize(Number(event.target.value))} />
                     </div>
                     <div className="retouch-actions">
-                      <button className="btn" type="button" onClick={() => setBlemishes([])}>
+                      <button className="btn" type="button" onClick={clearBlemishes}>
                         Clear Blemishes ({blemishes.length})
                       </button>
-                      <button className="btn" type="button" onClick={() => { setPatches([]); setPendingPatchSource(null) }}>
+                      <button className="btn" type="button" onClick={clearPatches}>
                         Clear Patches ({patches.length})
                       </button>
                     </div>
