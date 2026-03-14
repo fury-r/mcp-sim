@@ -598,6 +598,7 @@ function App() {
   } | null>(null)
   const cropEditStartSnapshotRef = useRef<EditSnapshot | null>(null)
   const curveEditStartSnapshotRef = useRef<EditSnapshot | null>(null)
+  const sliderEditStartSnapshotRef = useRef<EditSnapshot | null>(null)
 
   const currentGuide = useMemo(() => guideSteps[guideIndex], [guideIndex])
   const [curveShadows, curveMidtones, curveHighlights] = useMemo(
@@ -655,10 +656,55 @@ function App() {
     cropInteractionRef.current = null
   }
   const commitSnapshot = (snapshot: EditSnapshot) => {
+    const snapshotsEqual = (left: EditSnapshot, right: EditSnapshot): boolean => {
+      const editorKeys = Object.keys(left.editorState) as (keyof EditorState)[]
+      if (editorKeys.some((key) => left.editorState[key] !== right.editorState[key])) return false
+      for (const tab of curveGraphTabs.map((curveTab) => curveTab.key)) {
+        const leftPoints = left.curvePointsByTab[tab]
+        const rightPoints = right.curvePointsByTab[tab]
+        if (leftPoints.length !== rightPoints.length) return false
+        for (let index = 0; index < leftPoints.length; index += 1) {
+          if (leftPoints[index].x !== rightPoints[index].x || leftPoints[index].y !== rightPoints[index].y) {
+            return false
+          }
+        }
+      }
+      if (left.blemishes.length !== right.blemishes.length || left.patches.length !== right.patches.length) {
+        return false
+      }
+      for (let index = 0; index < left.blemishes.length; index += 1) {
+        const leftSpot = left.blemishes[index]
+        const rightSpot = right.blemishes[index]
+        if (leftSpot.x !== rightSpot.x || leftSpot.y !== rightSpot.y || leftSpot.size !== rightSpot.size) {
+          return false
+        }
+      }
+      for (let index = 0; index < left.patches.length; index += 1) {
+        const leftPatch = left.patches[index]
+        const rightPatch = right.patches[index]
+        if (
+          leftPatch.source.x !== rightPatch.source.x ||
+          leftPatch.source.y !== rightPatch.source.y ||
+          leftPatch.target.x !== rightPatch.target.x ||
+          leftPatch.target.y !== rightPatch.target.y ||
+          leftPatch.size !== rightPatch.size
+        ) {
+          return false
+        }
+      }
+      return (
+        left.cropState.x === right.cropState.x &&
+        left.cropState.y === right.cropState.y &&
+        left.cropState.width === right.cropState.width &&
+        left.cropState.height === right.cropState.height &&
+        left.blemishSize === right.blemishSize &&
+        left.patchSize === right.patchSize
+      )
+    }
     setHistoryState((prev) => {
       const entries = prev.entries.slice(0, prev.index + 1)
       const lastSnapshot = entries[entries.length - 1]
-      if (lastSnapshot && JSON.stringify(lastSnapshot) === JSON.stringify(snapshot)) return prev
+      if (lastSnapshot && snapshotsEqual(lastSnapshot, snapshot)) return prev
       entries.push(snapshot)
       if (entries.length > MAX_EDIT_HISTORY) entries.shift()
       return { entries, index: entries.length - 1 }
@@ -682,6 +728,14 @@ function App() {
   }
   const canUndo = historyState.index > 0
   const canRedo = historyState.index >= 0 && historyState.index < historyState.entries.length - 1
+  const beginSliderEdit = () => {
+    if (!sliderEditStartSnapshotRef.current) sliderEditStartSnapshotRef.current = buildSnapshot()
+  }
+  const endSliderEdit = () => {
+    if (!sliderEditStartSnapshotRef.current) return
+    commitSnapshot(buildSnapshot())
+    sliderEditStartSnapshotRef.current = null
+  }
   const renderControlRows = (controls: ControlConfig[], idPrefix = '') =>
     controls.map((control) => (
       <div className="control-row" key={`${idPrefix}${control.key}`}>
@@ -695,6 +749,9 @@ function App() {
           step={control.step}
           value={editorState[control.key]}
           onChange={(event) => updateControl(control.key, Number(event.target.value))}
+          onPointerDown={beginSliderEdit}
+          onPointerUp={endSliderEdit}
+          onPointerCancel={endSliderEdit}
         />
       </div>
     ))
@@ -934,19 +991,15 @@ function App() {
       setPatchSize(restoredPatchSize)
       setHistoryState({
         entries: [
-          {
-            editorState: { ...restoredState },
-            curvePointsByTab: cloneCurvePoints(restoredCurvePoints),
-            blemishes: restoredBlemishes.map((spot) => ({ ...spot })),
-            patches: restoredPatches.map((patch) => ({
-              source: { ...patch.source },
-              target: { ...patch.target },
-              size: patch.size,
-            })),
-            cropState: { ...restoredCrop },
+          buildSnapshot({
+            editorState: restoredState,
+            curvePointsByTab: restoredCurvePoints,
+            blemishes: restoredBlemishes,
+            patches: restoredPatches,
+            cropState: restoredCrop,
             blemishSize: restoredBlemishSize,
             patchSize: restoredPatchSize,
-          },
+          }),
         ],
         index: 0,
       })
@@ -1171,17 +1224,23 @@ function App() {
     if (noticeMessage) setNoticeMessage('')
     const nextEditorState = { ...editorState, [key]: value }
     setEditorState(nextEditorState)
-    commitSnapshot(buildSnapshot({ editorState: nextEditorState }))
+    if (!sliderEditStartSnapshotRef.current) {
+      commitSnapshot(buildSnapshot({ editorState: nextEditorState }))
+    }
   }
 
   const updateBlemishSize = (value: number) => {
     setBlemishSize(value)
-    commitSnapshot(buildSnapshot({ blemishSize: value }))
+    if (!sliderEditStartSnapshotRef.current) {
+      commitSnapshot(buildSnapshot({ blemishSize: value }))
+    }
   }
 
   const updatePatchSize = (value: number) => {
     setPatchSize(value)
-    commitSnapshot(buildSnapshot({ patchSize: value }))
+    if (!sliderEditStartSnapshotRef.current) {
+      commitSnapshot(buildSnapshot({ patchSize: value }))
+    }
   }
 
   const resetCropSelection = () => {
@@ -1487,13 +1546,9 @@ function App() {
                 <button id="cropToolButton" className="btn primary" type="button" onClick={toggleCropTool}>
                   {isCropToolActive ? 'Done Cropping' : 'Start Crop Selection'}
                 </button>
-                  <button
-                    className="btn"
-                    type="button"
-                    onClick={resetCropSelection}
-                  >
-                    Reset Crop
-                  </button>
+                <button className="btn" type="button" onClick={resetCropSelection}>
+                  Reset Crop
+                </button>
               </div>
               <p className="graph-help">
                 Selection: x {Math.round(cropState.x)}%, y {Math.round(cropState.y)}%, w{' '}
@@ -1509,29 +1564,35 @@ function App() {
               <div className="control-row">
                 <label htmlFor="blemishSize">Blemish Size</label>
                 <strong>{blemishSize}</strong>
-                  <input
-                    id="blemishSize"
+                <input
+                  id="blemishSize"
                   type="range"
                   min={1}
-                    max={100}
-                    step={1}
-                    value={blemishSize}
-                    onChange={(event) => updateBlemishSize(Number(event.target.value))}
-                  />
-                </div>
+                  max={100}
+                  step={1}
+                  value={blemishSize}
+                  onChange={(event) => updateBlemishSize(Number(event.target.value))}
+                  onPointerDown={beginSliderEdit}
+                  onPointerUp={endSliderEdit}
+                  onPointerCancel={endSliderEdit}
+                />
+              </div>
               <div className="control-row">
                 <label htmlFor="patchSize">Patch Size</label>
                 <strong>{patchSize}</strong>
-                  <input
-                    id="patchSize"
+                <input
+                  id="patchSize"
                   type="range"
                   min={1}
-                    max={100}
-                    step={1}
-                    value={patchSize}
-                    onChange={(event) => updatePatchSize(Number(event.target.value))}
-                  />
-                </div>
+                  max={100}
+                  step={1}
+                  value={patchSize}
+                  onChange={(event) => updatePatchSize(Number(event.target.value))}
+                  onPointerDown={beginSliderEdit}
+                  onPointerUp={endSliderEdit}
+                  onPointerCancel={endSliderEdit}
+                />
+              </div>
               <p className="graph-help">
                 Select blemish or patch mode, then click directly on the image. Patch mode uses two clicks:
                 source area first, then destination area.
@@ -1687,12 +1748,34 @@ function App() {
                     <div className="control-row">
                       <label htmlFor="m-blemishSize">Blemish Size</label>
                       <strong>{blemishSize}</strong>
-                      <input id="m-blemishSize" type="range" min={1} max={100} step={1} value={blemishSize} onChange={(event) => updateBlemishSize(Number(event.target.value))} />
+                      <input
+                        id="m-blemishSize"
+                        type="range"
+                        min={1}
+                        max={100}
+                        step={1}
+                        value={blemishSize}
+                        onChange={(event) => updateBlemishSize(Number(event.target.value))}
+                        onPointerDown={beginSliderEdit}
+                        onPointerUp={endSliderEdit}
+                        onPointerCancel={endSliderEdit}
+                      />
                     </div>
                     <div className="control-row">
                       <label htmlFor="m-patchSize">Patch Size</label>
                       <strong>{patchSize}</strong>
-                      <input id="m-patchSize" type="range" min={1} max={100} step={1} value={patchSize} onChange={(event) => updatePatchSize(Number(event.target.value))} />
+                      <input
+                        id="m-patchSize"
+                        type="range"
+                        min={1}
+                        max={100}
+                        step={1}
+                        value={patchSize}
+                        onChange={(event) => updatePatchSize(Number(event.target.value))}
+                        onPointerDown={beginSliderEdit}
+                        onPointerUp={endSliderEdit}
+                        onPointerCancel={endSliderEdit}
+                      />
                     </div>
                     <div className="retouch-actions">
                       <button className="btn" type="button" onClick={clearBlemishes}>
