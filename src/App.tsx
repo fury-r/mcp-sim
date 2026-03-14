@@ -157,6 +157,8 @@ const CURVE_SCALE = {
 const GRAIN_INTENSITY_SCALE = 0.9
 const CURVE_GRAPH_SAMPLES = 32
 const CURVE_POINT_MIN_GAP = 0.02
+const BLEMISH_RADIUS_SCALE = 0.1
+const PATCH_SIZE_SCALE = 0.08
 const STORAGE_KEY_PREFIX = 'photo-editor:draft:'
 const curveGraphTabs: { key: CurveGraphTab; label: string; color: string }[] = [
   { key: 'master', label: 'Master', color: '#e5e7eb' },
@@ -296,6 +298,106 @@ function cloneCurvePoints(pointsByTab: Record<CurveGraphTab, CurvePoint[]>): Rec
   }
 }
 
+function sanitizeNumber(value: unknown, fallback: number, min?: number, max?: number): number {
+  if (typeof value !== 'number' || Number.isNaN(value) || !Number.isFinite(value)) return fallback
+  const withMin = min === undefined ? value : Math.max(min, value)
+  return max === undefined ? withMin : Math.min(max, withMin)
+}
+
+function sanitizeEditorState(value: unknown): EditorState {
+  const source = typeof value === 'object' && value !== null ? (value as Partial<EditorState>) : {}
+  return {
+    exposure: sanitizeNumber(source.exposure, defaultState.exposure, -100, 100),
+    brightness: sanitizeNumber(source.brightness, defaultState.brightness, -100, 100),
+    contrast: sanitizeNumber(source.contrast, defaultState.contrast, -100, 100),
+    saturation: sanitizeNumber(source.saturation, defaultState.saturation, -100, 100),
+    temperature: sanitizeNumber(source.temperature, defaultState.temperature, -100, 100),
+    tint: sanitizeNumber(source.tint, defaultState.tint, -100, 100),
+    curveShadows: sanitizeNumber(source.curveShadows, defaultState.curveShadows, -100, 100),
+    curveMidtones: sanitizeNumber(source.curveMidtones, defaultState.curveMidtones, -100, 100),
+    curveHighlights: sanitizeNumber(source.curveHighlights, defaultState.curveHighlights, -100, 100),
+    curveRed: sanitizeNumber(source.curveRed, defaultState.curveRed, -100, 100),
+    curveGreen: sanitizeNumber(source.curveGreen, defaultState.curveGreen, -100, 100),
+    curveBlue: sanitizeNumber(source.curveBlue, defaultState.curveBlue, -100, 100),
+    hueShift: sanitizeNumber(source.hueShift, defaultState.hueShift, -180, 180),
+    redSat: sanitizeNumber(source.redSat, defaultState.redSat, -100, 100),
+    greenSat: sanitizeNumber(source.greenSat, defaultState.greenSat, -100, 100),
+    blueSat: sanitizeNumber(source.blueSat, defaultState.blueSat, -100, 100),
+    redLum: sanitizeNumber(source.redLum, defaultState.redLum, -100, 100),
+    greenLum: sanitizeNumber(source.greenLum, defaultState.greenLum, -100, 100),
+    blueLum: sanitizeNumber(source.blueLum, defaultState.blueLum, -100, 100),
+    vignette: sanitizeNumber(source.vignette, defaultState.vignette, 0, 100),
+    grain: sanitizeNumber(source.grain, defaultState.grain, 0, 100),
+    sharpen: sanitizeNumber(source.sharpen, defaultState.sharpen, 0, 100),
+  }
+}
+
+function sanitizeCurvePoints(value: unknown): CurvePoint[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map((item) => ({
+      x: sanitizeNumber((item as CurvePoint)?.x, 0, 0, 1),
+      y: sanitizeNumber((item as CurvePoint)?.y, 0, 0, 1),
+    }))
+    .sort((left, right) => left.x - right.x)
+}
+
+function sanitizeCurvePointsByTab(value: unknown): Record<CurveGraphTab, CurvePoint[]> {
+  const fallback = createDefaultCurvePoints()
+  if (typeof value !== 'object' || value === null) return fallback
+  const source = value as Partial<Record<CurveGraphTab, CurvePoint[]>>
+  const sanitizeTab = (tab: CurveGraphTab): CurvePoint[] => {
+    const points = sanitizeCurvePoints(source[tab])
+    const withEndpoints = [
+      { x: 0, y: points.find((point) => point.x === 0)?.y ?? 0 },
+      ...points.filter((point) => point.x > 0 && point.x < 1),
+      { x: 1, y: points.find((point) => point.x === 1)?.y ?? 1 },
+    ]
+    return withEndpoints.sort((left, right) => left.x - right.x)
+  }
+  return {
+    master: sanitizeTab('master'),
+    red: sanitizeTab('red'),
+    green: sanitizeTab('green'),
+    blue: sanitizeTab('blue'),
+  }
+}
+
+function sanitizeBlemishes(value: unknown): BlemishSpot[] {
+  if (!Array.isArray(value)) return []
+  return value.map((item) => ({
+    x: sanitizeNumber((item as BlemishSpot)?.x, 0.5, 0, 1),
+    y: sanitizeNumber((item as BlemishSpot)?.y, 0.5, 0, 1),
+    size: sanitizeNumber((item as BlemishSpot)?.size, 25, 1, 100),
+  }))
+}
+
+function sanitizePatches(value: unknown): PatchStamp[] {
+  if (!Array.isArray(value)) return []
+  return value.map((item) => ({
+    source: {
+      x: sanitizeNumber((item as PatchStamp)?.source?.x, 0.5, 0, 1),
+      y: sanitizeNumber((item as PatchStamp)?.source?.y, 0.5, 0, 1),
+    },
+    target: {
+      x: sanitizeNumber((item as PatchStamp)?.target?.x, 0.5, 0, 1),
+      y: sanitizeNumber((item as PatchStamp)?.target?.y, 0.5, 0, 1),
+    },
+    size: sanitizeNumber((item as PatchStamp)?.size, 25, 1, 100),
+  }))
+}
+
+function sanitizeCropState(value: unknown): CropState {
+  const source = typeof value === 'object' && value !== null ? (value as Partial<CropState>) : {}
+  const x = sanitizeNumber(source.x, 0, 0, 99)
+  const y = sanitizeNumber(source.y, 0, 0, 99)
+  const maxWidth = Math.max(1, 100 - x)
+  const maxHeight = Math.max(1, 100 - y)
+  const width = sanitizeNumber(source.width, 100, 1, maxWidth)
+  const height = sanitizeNumber(source.height, 100, 1, maxHeight)
+  return { x, y, width, height }
+}
+
 function applyCurvePoints(value: number, points: CurvePoint[]): number {
   if (points.length < 2) return clamp(value)
   const x = clamp01(value / 255)
@@ -303,7 +405,8 @@ function applyCurvePoints(value: number, points: CurvePoint[]): number {
     const start = points[i - 1]
     const end = points[i]
     if (x <= end.x) {
-      const span = end.x - start.x || 1
+      const span = end.x - start.x
+      if (span <= 0) return clamp(Math.round(clamp01(end.y) * 255))
       const t = (x - start.x) / span
       const y = start.y + (end.y - start.y) * t
       return clamp(Math.round(clamp01(y) * 255))
@@ -349,7 +452,7 @@ function smoothBlemishes(
   for (const spot of blemishes) {
     const cx = Math.round(clamp01(spot.x) * (width - 1))
     const cy = Math.round(clamp01(spot.y) * (height - 1))
-    const radius = Math.max(2, Math.round((spot.size / 100) * Math.min(width, height) * 0.1))
+    const radius = Math.max(2, Math.round((spot.size / 100) * Math.min(width, height) * BLEMISH_RADIUS_SCALE))
     const radiusSquared = radius * radius
     for (let y = cy - radius; y <= cy + radius; y += 1) {
       if (y < 0 || y >= height) continue
@@ -362,11 +465,11 @@ function smoothBlemishes(
         let g = 0
         let b = 0
         let count = 0
-        for (let ky = -1; ky <= 1; ky += 1) {
-          const ny = y + ky
+        for (let kernelOffsetY = -1; kernelOffsetY <= 1; kernelOffsetY += 1) {
+          const ny = y + kernelOffsetY
           if (ny < 0 || ny >= height) continue
-          for (let kx = -1; kx <= 1; kx += 1) {
-            const nx = x + kx
+          for (let kernelOffsetX = -1; kernelOffsetX <= 1; kernelOffsetX += 1) {
+            const nx = x + kernelOffsetX
             if (nx < 0 || nx >= width) continue
             const idx = (ny * width + nx) * 4
             r += source[idx]
@@ -398,7 +501,7 @@ function applyPatchStamps(
     const sourceY = Math.round(clamp01(patch.source.y) * (height - 1))
     const targetX = Math.round(clamp01(patch.target.x) * (width - 1))
     const targetY = Math.round(clamp01(patch.target.y) * (height - 1))
-    const halfSize = Math.max(2, Math.round((patch.size / 100) * Math.min(width, height) * 0.08))
+    const halfSize = Math.max(2, Math.round((patch.size / 100) * Math.min(width, height) * PATCH_SIZE_SCALE))
     for (let dy = -halfSize; dy <= halfSize; dy += 1) {
       const sy = sourceY + dy
       const ty = targetY + dy
@@ -611,7 +714,6 @@ function App() {
       setNoticeMessage('Please upload an image file.')
       return
     }
-    const storageKey = `${STORAGE_KEY_PREFIX}${file.name}:${file.size}:${file.lastModified}`
     const image = new Image()
     const objectUrl = URL.createObjectURL(file)
 
@@ -632,6 +734,8 @@ function App() {
       const scale = Math.min(1, maxWidth / image.width)
       canvas.width = Math.round(image.width * scale)
       canvas.height = Math.round(image.height * scale)
+      const storageKeyParts = [file.name, `${file.size}`, `${file.lastModified}`, file.type, `${image.width}x${image.height}`]
+      const storageKey = `${STORAGE_KEY_PREFIX}${storageKeyParts.map((part) => encodeURIComponent(part)).join('|')}`
 
       const fallbackCurvePoints = createDefaultCurvePoints()
       let restoredState = defaultState
@@ -653,20 +757,13 @@ function App() {
             blemishSize?: number
             patchSize?: number
           }
-          if (parsed.editorState) restoredState = { ...defaultState, ...parsed.editorState }
-          if (parsed.curvePointsByTab) {
-            restoredCurvePoints = {
-              master: parsed.curvePointsByTab.master ?? fallbackCurvePoints.master,
-              red: parsed.curvePointsByTab.red ?? fallbackCurvePoints.red,
-              green: parsed.curvePointsByTab.green ?? fallbackCurvePoints.green,
-              blue: parsed.curvePointsByTab.blue ?? fallbackCurvePoints.blue,
-            }
-          }
-          restoredBlemishes = parsed.blemishes ?? []
-          restoredPatches = parsed.patches ?? []
-          restoredCrop = parsed.cropState ?? restoredCrop
-          restoredBlemishSize = parsed.blemishSize ?? restoredBlemishSize
-          restoredPatchSize = parsed.patchSize ?? restoredPatchSize
+          if (parsed.editorState) restoredState = sanitizeEditorState(parsed.editorState)
+          if (parsed.curvePointsByTab) restoredCurvePoints = sanitizeCurvePointsByTab(parsed.curvePointsByTab)
+          restoredBlemishes = sanitizeBlemishes(parsed.blemishes)
+          restoredPatches = sanitizePatches(parsed.patches)
+          restoredCrop = sanitizeCropState(parsed.cropState)
+          restoredBlemishSize = sanitizeNumber(parsed.blemishSize, restoredBlemishSize, 1, 100)
+          restoredPatchSize = sanitizeNumber(parsed.patchSize, restoredPatchSize, 1, 100)
         }
       } catch {
         // Ignore invalid persisted drafts.
@@ -744,7 +841,7 @@ function App() {
         (point, index, all) =>
           index === 0 ||
           index === all.length - 1 ||
-          Math.abs(point.x - all[index - 1].x) > CURVE_POINT_MIN_GAP / 2,
+          Math.abs(point.x - all[index - 1].x) > CURVE_POINT_MIN_GAP,
       )
       return { ...prev, [curveGraphTab]: deduped }
     })
@@ -855,8 +952,7 @@ function App() {
           <h1>Photo Editor</h1>
           <p className="subtitle">React + TypeScript. Fully client-side for privacy and speed.</p>
           <p className="persist-hint">
-            Edits can be lost if you close or refresh. This photo&apos;s draft stays in browser storage until
-            you click Save.
+            Draft edits auto-save in your browser for this photo and are cleared after you click Save.
           </p>
         </div>
         <div className="actions">
