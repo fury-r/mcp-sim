@@ -461,6 +461,17 @@ function applyCurvePoints(value: number, points: CurvePoint[]): number {
   return clamp(Math.round(clamp01(points[points.length - 1].y) * 255))
 }
 
+function isIdentityCurve(points: CurvePoint[]): boolean {
+  if (points.length !== 2) return false
+  const epsilon = 0.0001
+  return (
+    Math.abs(points[0].x) < epsilon &&
+    Math.abs(points[0].y) < epsilon &&
+    Math.abs(points[1].x - 1) < epsilon &&
+    Math.abs(points[1].y - 1) < epsilon
+  )
+}
+
 function buildCurvePath(shadows: number, midtones: number, highlights: number, points: CurvePoint[]): string {
   const pointsByX = points.slice().sort((left, right) => left.x - right.x)
   const pointsByXPath = pointsByX.map(
@@ -814,53 +825,108 @@ function App() {
       const exposureFactor = Math.pow(2, editorState.exposure / 100)
       const contrastFactor = (259 * (editorState.contrast + 255)) / (255 * (259 - editorState.contrast))
       const saturationFactor = 1 + editorState.saturation / 100
+      const hasBrightness = editorState.brightness !== 0
+      const hasContrast = editorState.contrast !== 0
+      const hasExposure = editorState.exposure !== 0
+      const hasTempOrTint = editorState.temperature !== 0 || editorState.tint !== 0
+      const hasSaturation = editorState.saturation !== 0
+      const hasMasterCurvePoints = !isIdentityCurve(curvePointsByTab.master)
+      const hasRedCurvePoints = !isIdentityCurve(curvePointsByTab.red)
+      const hasGreenCurvePoints = !isIdentityCurve(curvePointsByTab.green)
+      const hasBlueCurvePoints = !isIdentityCurve(curvePointsByTab.blue)
+      const hasMasterCurve =
+        editorState.curveShadows !== 0 ||
+        editorState.curveMidtones !== 0 ||
+        editorState.curveHighlights !== 0 ||
+        hasMasterCurvePoints
+      const hasChannelCurve =
+        editorState.curveRed !== 0 ||
+        editorState.curveGreen !== 0 ||
+        editorState.curveBlue !== 0 ||
+        hasRedCurvePoints ||
+        hasGreenCurvePoints ||
+        hasBlueCurvePoints
+      const hasHueOrRegionAdjustments =
+        editorState.hueShift !== 0 ||
+        editorState.redSat !== 0 ||
+        editorState.greenSat !== 0 ||
+        editorState.blueSat !== 0 ||
+        editorState.redLum !== 0 ||
+        editorState.greenLum !== 0 ||
+        editorState.blueLum !== 0
+      const hasSharpen = editorState.sharpen > 0
+      const hasGrain = editorState.grain > 0
 
       for (let i = 0; i < data.length; i += 4) {
-        let r = data[i] * exposureFactor
-        let g = data[i + 1] * exposureFactor
-        let b = data[i + 2] * exposureFactor
+        let r = data[i]
+        let g = data[i + 1]
+        let b = data[i + 2]
 
-        r += editorState.brightness
-        g += editorState.brightness
-        b += editorState.brightness
+        if (hasExposure) {
+          r *= exposureFactor
+          g *= exposureFactor
+          b *= exposureFactor
+        }
 
-        r = contrastFactor * (r - 128) + 128
-        g = contrastFactor * (g - 128) + 128
-        b = contrastFactor * (b - 128) + 128
+        if (hasBrightness) {
+          r += editorState.brightness
+          g += editorState.brightness
+          b += editorState.brightness
+        }
 
-        r += editorState.temperature * 0.55
-        b -= editorState.temperature * 0.55
-        g += editorState.tint * 0.3
+        if (hasContrast) {
+          r = contrastFactor * (r - 128) + 128
+          g = contrastFactor * (g - 128) + 128
+          b = contrastFactor * (b - 128) + 128
+        }
 
-        const avg = (r + g + b) / 3
-        r = avg + (r - avg) * saturationFactor
-        g = avg + (g - avg) * saturationFactor
-        b = avg + (b - avg) * saturationFactor
+        if (hasTempOrTint) {
+          r += editorState.temperature * 0.55
+          b -= editorState.temperature * 0.55
+          g += editorState.tint * 0.3
+        }
 
-        r = applyCurve(r, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
-        g = applyCurve(g, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
-        b = applyCurve(b, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
-        r = applyCurvePoints(r, curvePointsByTab.master)
-        g = applyCurvePoints(g, curvePointsByTab.master)
-        b = applyCurvePoints(b, curvePointsByTab.master)
+        if (hasSaturation) {
+          const avg = (r + g + b) / 3
+          r = avg + (r - avg) * saturationFactor
+          g = avg + (g - avg) * saturationFactor
+          b = avg + (b - avg) * saturationFactor
+        }
 
-        r = applyCurve(r, editorState.curveRed, editorState.curveRed, editorState.curveRed)
-        g = applyCurve(g, editorState.curveGreen, editorState.curveGreen, editorState.curveGreen)
-        b = applyCurve(b, editorState.curveBlue, editorState.curveBlue, editorState.curveBlue)
-        r = applyCurvePoints(r, curvePointsByTab.red)
-        g = applyCurvePoints(g, curvePointsByTab.green)
-        b = applyCurvePoints(b, curvePointsByTab.blue)
+        if (hasMasterCurve) {
+          r = applyCurve(r, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
+          g = applyCurve(g, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
+          b = applyCurve(b, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
+          if (hasMasterCurvePoints) {
+            r = applyCurvePoints(r, curvePointsByTab.master)
+            g = applyCurvePoints(g, curvePointsByTab.master)
+            b = applyCurvePoints(b, curvePointsByTab.master)
+          }
+        }
 
-        let [h, s, l] = rgbToHsl(clamp(r), clamp(g), clamp(b))
-        h += editorState.hueShift
+        if (hasChannelCurve) {
+          if (editorState.curveRed !== 0) r = applyCurve(r, editorState.curveRed, editorState.curveRed, editorState.curveRed)
+          if (editorState.curveGreen !== 0)
+            g = applyCurve(g, editorState.curveGreen, editorState.curveGreen, editorState.curveGreen)
+          if (editorState.curveBlue !== 0)
+            b = applyCurve(b, editorState.curveBlue, editorState.curveBlue, editorState.curveBlue)
+          if (hasRedCurvePoints) r = applyCurvePoints(r, curvePointsByTab.red)
+          if (hasGreenCurvePoints) g = applyCurvePoints(g, curvePointsByTab.green)
+          if (hasBlueCurvePoints) b = applyCurvePoints(b, curvePointsByTab.blue)
+        }
 
-        const region = getRegionAdjustment(h, editorState)
-        s = Math.max(0, Math.min(1, s * (1 + region.sat)))
-        l = Math.max(0, Math.min(1, l + region.lum * 0.2))
+        if (hasHueOrRegionAdjustments) {
+          let [h, s, l] = rgbToHsl(clamp(r), clamp(g), clamp(b))
+          h += editorState.hueShift
 
-        ;[r, g, b] = hslToRgb(h, s, l)
+          const region = getRegionAdjustment(h, editorState)
+          s = Math.max(0, Math.min(1, s * (1 + region.sat)))
+          l = Math.max(0, Math.min(1, l + region.lum * 0.2))
 
-        if (editorState.sharpen > 0) {
+          ;[r, g, b] = hslToRgb(h, s, l)
+        }
+
+        if (hasSharpen) {
           const sharpenAvg = (r + g + b) / 3
           const sharpenFactor = 1 + editorState.sharpen / 200
           r = clamp((r - sharpenAvg) * sharpenFactor + sharpenAvg)
@@ -868,7 +934,7 @@ function App() {
           b = clamp((b - sharpenAvg) * sharpenFactor + sharpenAvg)
         }
 
-        if (editorState.grain > 0) {
+        if (hasGrain) {
           const pixelIndex = i >> 2
           const x = pixelIndex % canvas.width
           const y = (pixelIndex / canvas.width) | 0
