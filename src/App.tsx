@@ -1735,7 +1735,11 @@ function App() {
           </div>
 
           {isMobileSheetOpen && (
-            <div className="mobile-sheet card">
+            <div
+              className={`mobile-sheet card ${
+                mobileEditorTab === 'curves' || mobileEditorTab === 'hsl' ? 'mobile-sheet-translucent' : ''
+              }`}
+            >
               {mobileEditorTab === 'adjustments' && (
                 <>
                   <h2>Adjustments</h2>
