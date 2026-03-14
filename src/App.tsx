@@ -69,6 +69,15 @@ type PatchStamp = {
 }
 
 type CropInteraction = 'draw' | 'move' | 'resize'
+type EditSnapshot = {
+  editorState: EditorState
+  curvePointsByTab: Record<CurveGraphTab, CurvePoint[]>
+  blemishes: BlemishSpot[]
+  patches: PatchStamp[]
+  cropState: CropState
+  blemishSize: number
+  patchSize: number
+}
 
 const controlGroups: Record<string, ControlConfig[]> = {
   basicControls: [
@@ -166,6 +175,7 @@ const CURVE_SCALE = {
 }
 
 const GRAIN_INTENSITY_SCALE = 0.9
+const MAX_EDIT_HISTORY = 100
 const CURVE_GRAPH_SAMPLES = 32
 const CURVE_POINT_MIN_GAP = 0.02
 const BLEMISH_RADIUS_SCALE = 0.1
@@ -576,12 +586,18 @@ function App() {
   const [photoStorageKey, setPhotoStorageKey] = useState<string | null>(null)
   const [mobileEditorTab, setMobileEditorTab] = useState<MobileEditorTab>('adjustments')
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false)
+  const [historyState, setHistoryState] = useState<{ entries: EditSnapshot[]; index: number }>({
+    entries: [],
+    index: -1,
+  })
   const cropInteractionRef = useRef<{
     mode: CropInteraction
     startX: number
     startY: number
     startCrop: CropState
   } | null>(null)
+  const cropEditStartSnapshotRef = useRef<EditSnapshot | null>(null)
+  const curveEditStartSnapshotRef = useRef<EditSnapshot | null>(null)
 
   const currentGuide = useMemo(() => guideSteps[guideIndex], [guideIndex])
   const [curveShadows, curveMidtones, curveHighlights] = useMemo(
@@ -599,6 +615,73 @@ function App() {
     { key: 'blemish', label: 'Blemish' },
     { key: 'patch', label: 'Patch' },
   ]
+  const buildSnapshot = (overrides: Partial<EditSnapshot> = {}): EditSnapshot => {
+    const snapshotEditorState = overrides.editorState ?? editorState
+    const snapshotCurves = overrides.curvePointsByTab ?? curvePointsByTab
+    const snapshotBlemishes = overrides.blemishes ?? blemishes
+    const snapshotPatches = overrides.patches ?? patches
+    const snapshotCrop = overrides.cropState ?? cropState
+    return {
+      editorState: { ...snapshotEditorState },
+      curvePointsByTab: cloneCurvePoints(snapshotCurves),
+      blemishes: snapshotBlemishes.map((spot) => ({ ...spot })),
+      patches: snapshotPatches.map((patch) => ({
+        source: { ...patch.source },
+        target: { ...patch.target },
+        size: patch.size,
+      })),
+      cropState: { ...snapshotCrop },
+      blemishSize: overrides.blemishSize ?? blemishSize,
+      patchSize: overrides.patchSize ?? patchSize,
+    }
+  }
+  const restoreSnapshot = (snapshot: EditSnapshot) => {
+    setEditorState({ ...snapshot.editorState })
+    setCurvePointsByTab(cloneCurvePoints(snapshot.curvePointsByTab))
+    setBlemishes(snapshot.blemishes.map((spot) => ({ ...spot })))
+    setPatches(
+      snapshot.patches.map((patch) => ({
+        source: { ...patch.source },
+        target: { ...patch.target },
+        size: patch.size,
+      })),
+    )
+    setCropState({ ...snapshot.cropState })
+    setBlemishSize(snapshot.blemishSize)
+    setPatchSize(snapshot.patchSize)
+    setPendingPatchSource(null)
+    setIsCropToolActive(false)
+    setActiveCropInteraction(null)
+    cropInteractionRef.current = null
+  }
+  const commitSnapshot = (snapshot: EditSnapshot) => {
+    setHistoryState((prev) => {
+      const entries = prev.entries.slice(0, prev.index + 1)
+      const lastSnapshot = entries[entries.length - 1]
+      if (lastSnapshot && JSON.stringify(lastSnapshot) === JSON.stringify(snapshot)) return prev
+      entries.push(snapshot)
+      if (entries.length > MAX_EDIT_HISTORY) entries.shift()
+      return { entries, index: entries.length - 1 }
+    })
+  }
+  const undo = () => {
+    if (historyState.index <= 0) return
+    const nextIndex = historyState.index - 1
+    const snapshot = historyState.entries[nextIndex]
+    if (!snapshot) return
+    restoreSnapshot(snapshot)
+    setHistoryState((prev) => ({ ...prev, index: nextIndex }))
+  }
+  const redo = () => {
+    if (historyState.index >= historyState.entries.length - 1) return
+    const nextIndex = historyState.index + 1
+    const snapshot = historyState.entries[nextIndex]
+    if (!snapshot) return
+    restoreSnapshot(snapshot)
+    setHistoryState((prev) => ({ ...prev, index: nextIndex }))
+  }
+  const canUndo = historyState.index > 0
+  const canRedo = historyState.index >= 0 && historyState.index < historyState.entries.length - 1
   const renderControlRows = (controls: ControlConfig[], idPrefix = '') =>
     controls.map((control) => (
       <div className="control-row" key={`${idPrefix}${control.key}`}>
@@ -849,6 +932,24 @@ function App() {
       setCropState(restoredCrop)
       setBlemishSize(restoredBlemishSize)
       setPatchSize(restoredPatchSize)
+      setHistoryState({
+        entries: [
+          {
+            editorState: { ...restoredState },
+            curvePointsByTab: cloneCurvePoints(restoredCurvePoints),
+            blemishes: restoredBlemishes.map((spot) => ({ ...spot })),
+            patches: restoredPatches.map((patch) => ({
+              source: { ...patch.source },
+              target: { ...patch.target },
+              size: patch.size,
+            })),
+            cropState: { ...restoredCrop },
+            blemishSize: restoredBlemishSize,
+            patchSize: restoredPatchSize,
+          },
+        ],
+        index: 0,
+      })
       setPendingPatchSource(null)
       setPhotoStorageKey(storageKey)
       setImageLoaded(true)
@@ -877,6 +978,7 @@ function App() {
     if (pointIndex === 0 || pointIndex === curvePoints.length - 1) return
     event.preventDefault()
     event.stopPropagation()
+    curveEditStartSnapshotRef.current = buildSnapshot()
     setDragPointIndex(pointIndex)
   }
 
@@ -884,21 +986,22 @@ function App() {
     if (dragPointIndex === null) return
     const point = graphPointFromEvent(event)
     if (!point) return
-    setCurvePointsByTab((prev) => {
-      const list = prev[curveGraphTab].slice()
-      const previous = list[dragPointIndex - 1]
-      const next = list[dragPointIndex + 1]
-      if (!previous || !next) return prev
-      list[dragPointIndex] = {
-        x: Math.max(previous.x + CURVE_POINT_MIN_GAP, Math.min(next.x - CURVE_POINT_MIN_GAP, point.x)),
-        y: point.y,
-      }
-      return { ...prev, [curveGraphTab]: list }
-    })
+    const list = curvePointsByTab[curveGraphTab].slice()
+    const previous = list[dragPointIndex - 1]
+    const next = list[dragPointIndex + 1]
+    if (!previous || !next) return
+    list[dragPointIndex] = {
+      x: Math.max(previous.x + CURVE_POINT_MIN_GAP, Math.min(next.x - CURVE_POINT_MIN_GAP, point.x)),
+      y: point.y,
+    }
+    setCurvePointsByTab({ ...curvePointsByTab, [curveGraphTab]: list })
   }
 
   const onGraphPointerUp = () => {
-    if (dragPointIndex !== null) setDragPointIndex(null)
+    if (dragPointIndex === null) return
+    setDragPointIndex(null)
+    commitSnapshot(buildSnapshot())
+    curveEditStartSnapshotRef.current = null
   }
 
   const onGraphClick = (event: React.MouseEvent<SVGSVGElement>) => {
@@ -908,16 +1011,14 @@ function App() {
     const rect = graph.getBoundingClientRect()
     const x = clamp01((event.clientX - rect.left) / rect.width)
     const y = clamp01(1 - (event.clientY - rect.top) / rect.height)
-    setCurvePointsByTab((prev) => {
-      const nextPoints = [...prev[curveGraphTab], { x, y }].sort((left, right) => left.x - right.x)
-      const deduped = nextPoints.filter(
-        (point, index, all) =>
-          index === 0 ||
-          index === all.length - 1 ||
-          Math.abs(point.x - all[index - 1].x) > CURVE_POINT_MIN_GAP,
-      )
-      return { ...prev, [curveGraphTab]: deduped }
-    })
+    const nextPoints = [...curvePointsByTab[curveGraphTab], { x, y }].sort((left, right) => left.x - right.x)
+    const deduped = nextPoints.filter(
+      (point, index, all) =>
+        index === 0 || index === all.length - 1 || Math.abs(point.x - all[index - 1].x) > CURVE_POINT_MIN_GAP,
+    )
+    const nextCurvePointsByTab = { ...curvePointsByTab, [curveGraphTab]: deduped }
+    setCurvePointsByTab(nextCurvePointsByTab)
+    commitSnapshot(buildSnapshot({ curvePointsByTab: nextCurvePointsByTab }))
   }
 
   const onUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -960,6 +1061,9 @@ function App() {
   }
 
   const beginCropInteraction = (mode: CropInteraction, x: number, y: number) => {
+    if (!cropEditStartSnapshotRef.current) {
+      cropEditStartSnapshotRef.current = buildSnapshot()
+    }
     cropInteractionRef.current = {
       mode,
       startX: x,
@@ -1033,6 +1137,8 @@ function App() {
   const endCropInteraction = () => {
     cropInteractionRef.current = null
     if (activeCropInteraction) setActiveCropInteraction(null)
+    commitSnapshot(buildSnapshot())
+    cropEditStartSnapshotRef.current = null
   }
 
   const onCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1044,7 +1150,9 @@ function App() {
     const x = clamp01((event.clientX - rect.left) / rect.width)
     const y = clamp01((event.clientY - rect.top) / rect.height)
     if (retouchMode === 'blemish') {
-      setBlemishes((prev) => [...prev, { x, y, size: blemishSize }])
+      const nextBlemishes = [...blemishes, { x, y, size: blemishSize }]
+      setBlemishes(nextBlemishes)
+      commitSnapshot(buildSnapshot({ blemishes: nextBlemishes }))
       return
     }
     if (!pendingPatchSource) {
@@ -1052,30 +1160,65 @@ function App() {
       setNoticeMessage('Patch source selected. Click destination area next.')
       return
     }
-    setPatches((prev) => [...prev, { source: pendingPatchSource, target: { x, y }, size: patchSize }])
+    const nextPatches = [...patches, { source: pendingPatchSource, target: { x, y }, size: patchSize }]
+    setPatches(nextPatches)
     setPendingPatchSource(null)
     setNoticeMessage('')
+    commitSnapshot(buildSnapshot({ patches: nextPatches }))
   }
 
   const updateControl = (key: keyof EditorState, value: number) => {
     if (noticeMessage) setNoticeMessage('')
-    setEditorState((prev) => ({ ...prev, [key]: value }))
+    const nextEditorState = { ...editorState, [key]: value }
+    setEditorState(nextEditorState)
+    commitSnapshot(buildSnapshot({ editorState: nextEditorState }))
+  }
+
+  const updateBlemishSize = (value: number) => {
+    setBlemishSize(value)
+    commitSnapshot(buildSnapshot({ blemishSize: value }))
+  }
+
+  const updatePatchSize = (value: number) => {
+    setPatchSize(value)
+    commitSnapshot(buildSnapshot({ patchSize: value }))
+  }
+
+  const resetCropSelection = () => {
+    const nextCrop = { x: 0, y: 0, width: 100, height: 100 }
+    setCropState(nextCrop)
+    commitSnapshot(buildSnapshot({ cropState: nextCrop }))
   }
 
   const resetControls = () => {
     if (noticeMessage) setNoticeMessage('')
+    const nextCurvePoints = createDefaultCurvePoints()
+    const nextCrop = { x: 0, y: 0, width: 100, height: 100 }
     setEditorState(defaultState)
-    setCurvePointsByTab(createDefaultCurvePoints())
+    setCurvePointsByTab(nextCurvePoints)
     setBlemishes([])
     setPatches([])
     setPendingPatchSource(null)
-    setCropState({ x: 0, y: 0, width: 100, height: 100 })
+    setCropState(nextCrop)
     setIsCropToolActive(false)
     setActiveCropInteraction(null)
     cropInteractionRef.current = null
     setBlemishSize(25)
     setPatchSize(25)
     setGuideIndex(imageLoaded ? 1 : 0)
+    if (imageLoaded) {
+      commitSnapshot(
+        buildSnapshot({
+          editorState: defaultState,
+          curvePointsByTab: nextCurvePoints,
+          blemishes: [],
+          patches: [],
+          cropState: nextCrop,
+          blemishSize: 25,
+          patchSize: 25,
+        }),
+      )
+    }
   }
 
   const setRetouchModeAndResetPatch = (mode: RetouchMode) => {
@@ -1095,11 +1238,15 @@ function App() {
     })
   }
 
-  const clearBlemishes = () => setBlemishes([])
+  const clearBlemishes = () => {
+    setBlemishes([])
+    commitSnapshot(buildSnapshot({ blemishes: [] }))
+  }
 
   const clearPatches = () => {
     setPatches([])
     setPendingPatchSource(null)
+    commitSnapshot(buildSnapshot({ patches: [] }))
   }
 
   const download = () => {
@@ -1139,6 +1286,12 @@ function App() {
           <button id="resetButton" className="btn" onClick={resetControls} type="button">
             Reset
           </button>
+          <button className="btn" onClick={undo} type="button" disabled={!canUndo}>
+            Undo
+          </button>
+          <button className="btn" onClick={redo} type="button" disabled={!canRedo}>
+            Redo
+          </button>
           <button id="downloadButton" className="btn success" onClick={download} type="button">
             Save
           </button>
@@ -1163,9 +1316,9 @@ function App() {
                     : 'default',
               }}
             />
-            {imageLoaded && (
+            {imageLoaded && isCropToolActive && (
               <div
-                className={`crop-overlay ${isCropToolActive ? 'is-active' : ''}`}
+                className="crop-overlay is-active"
                 onPointerDown={onCropOverlayPointerDown}
                 onPointerMove={onCropOverlayPointerMove}
                 onPointerUp={endCropInteraction}
@@ -1334,13 +1487,13 @@ function App() {
                 <button id="cropToolButton" className="btn primary" type="button" onClick={toggleCropTool}>
                   {isCropToolActive ? 'Done Cropping' : 'Start Crop Selection'}
                 </button>
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() => setCropState({ x: 0, y: 0, width: 100, height: 100 })}
-                >
-                  Reset Crop
-                </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={resetCropSelection}
+                  >
+                    Reset Crop
+                  </button>
               </div>
               <p className="graph-help">
                 Selection: x {Math.round(cropState.x)}%, y {Math.round(cropState.y)}%, w{' '}
@@ -1356,29 +1509,29 @@ function App() {
               <div className="control-row">
                 <label htmlFor="blemishSize">Blemish Size</label>
                 <strong>{blemishSize}</strong>
-                <input
-                  id="blemishSize"
+                  <input
+                    id="blemishSize"
                   type="range"
                   min={1}
-                  max={100}
-                  step={1}
-                  value={blemishSize}
-                  onChange={(event) => setBlemishSize(Number(event.target.value))}
-                />
-              </div>
+                    max={100}
+                    step={1}
+                    value={blemishSize}
+                    onChange={(event) => updateBlemishSize(Number(event.target.value))}
+                  />
+                </div>
               <div className="control-row">
                 <label htmlFor="patchSize">Patch Size</label>
                 <strong>{patchSize}</strong>
-                <input
-                  id="patchSize"
+                  <input
+                    id="patchSize"
                   type="range"
                   min={1}
-                  max={100}
-                  step={1}
-                  value={patchSize}
-                  onChange={(event) => setPatchSize(Number(event.target.value))}
-                />
-              </div>
+                    max={100}
+                    step={1}
+                    value={patchSize}
+                    onChange={(event) => updatePatchSize(Number(event.target.value))}
+                  />
+                </div>
               <p className="graph-help">
                 Select blemish or patch mode, then click directly on the image. Patch mode uses two clicks:
                 source area first, then destination area.
@@ -1514,7 +1667,7 @@ function App() {
                       <button
                         className="btn"
                         type="button"
-                        onClick={() => setCropState({ x: 0, y: 0, width: 100, height: 100 })}
+                        onClick={resetCropSelection}
                       >
                         Reset Crop
                       </button>
@@ -1534,12 +1687,12 @@ function App() {
                     <div className="control-row">
                       <label htmlFor="m-blemishSize">Blemish Size</label>
                       <strong>{blemishSize}</strong>
-                      <input id="m-blemishSize" type="range" min={1} max={100} step={1} value={blemishSize} onChange={(event) => setBlemishSize(Number(event.target.value))} />
+                      <input id="m-blemishSize" type="range" min={1} max={100} step={1} value={blemishSize} onChange={(event) => updateBlemishSize(Number(event.target.value))} />
                     </div>
                     <div className="control-row">
                       <label htmlFor="m-patchSize">Patch Size</label>
                       <strong>{patchSize}</strong>
-                      <input id="m-patchSize" type="range" min={1} max={100} step={1} value={patchSize} onChange={(event) => setPatchSize(Number(event.target.value))} />
+                      <input id="m-patchSize" type="range" min={1} max={100} step={1} value={patchSize} onChange={(event) => updatePatchSize(Number(event.target.value))} />
                     </div>
                     <div className="retouch-actions">
                       <button className="btn" type="button" onClick={clearBlemishes}>
