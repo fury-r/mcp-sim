@@ -133,6 +133,87 @@ canvas {
   display: block;
 }
 
+.crop-overlay,
+.retouch-overlay {
+  position: absolute;
+  inset: 0;
+}
+
+.crop-overlay {
+  pointer-events: none;
+}
+
+.crop-overlay.is-active {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+.crop-box {
+  position: absolute;
+  border: 2px solid rgba(56, 189, 248, 0.95);
+  background: rgba(56, 189, 248, 0.14);
+  box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.45);
+  touch-action: none;
+  cursor: move;
+}
+
+.crop-resize-handle {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2px solid #020617;
+  cursor: nwse-resize;
+}
+
+.retouch-overlay {
+  pointer-events: none;
+}
+
+.retouch-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+}
+
+.retouch-marker.blemish {
+  border: 1.5px solid rgba(16, 185, 129, 0.95);
+  background: rgba(16, 185, 129, 0.18);
+}
+
+.retouch-marker.patch-source,
+.retouch-marker.patch-target {
+  width: 10px;
+  height: 10px;
+}
+
+.retouch-marker.patch-source {
+  background: rgba(249, 115, 22, 0.95);
+}
+
+.retouch-marker.patch-target {
+  background: rgba(59, 130, 246, 0.95);
+}
+
+.retouch-marker.pending {
+  animation: pulse 1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.25);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
 .empty-state {
   position: absolute;
   inset: 0;

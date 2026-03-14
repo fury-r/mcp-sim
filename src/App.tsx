@@ -68,6 +68,8 @@ type PatchStamp = {
   size: number
 }
 
+type CropInteraction = 'draw' | 'move' | 'resize'
+
 const controlGroups: Record<string, ControlConfig[]> = {
   basicControls: [
     { key: 'exposure', label: 'Exposure', min: -100, max: 100, step: 1 },
@@ -128,23 +130,31 @@ const defaultState: EditorState = {
 
 const guideSteps: GuideStep[] = [
   {
-    text: '1/5 Upload your photo. All processing runs fully in your browser.',
+    text: '1/7 Upload your photo. All processing runs fully in your browser.',
     focus: 'uploadTrigger',
   },
   {
-    text: '2/5 Use Basic Adjustments for exposure, contrast, and white balance.',
+    text: '2/7 Use Basic Adjustments for exposure, contrast, and white balance.',
     focus: 'basicSection',
   },
   {
-    text: '3/5 Refine tones using Curves controls for shadows, midtones, and highlights.',
+    text: '3/7 Refine tones using Curves controls for shadows, midtones, and highlights.',
     focus: 'curvesSection',
   },
   {
-    text: '4/5 Use HSL to target specific colors while keeping other regions untouched.',
+    text: '4/7 Use HSL to target specific colors while keeping other regions untouched.',
     focus: 'hslSection',
   },
   {
-    text: '5/5 Add creative effects, then save your final edited image.',
+    text: '5/7 Open Crop and drag directly on the image to select the crop area.',
+    focus: 'cropSection',
+  },
+  {
+    text: '6/7 Open Retouch and click the image to place blemish or patch source/destination points.',
+    focus: 'retouchSection',
+  },
+  {
+    text: '7/7 Add creative effects, then save your final edited image.',
     focus: 'downloadButton',
   },
 ]
@@ -399,6 +409,24 @@ function sanitizeCropState(value: unknown): CropState {
   return { x, y, width, height }
 }
 
+async function buildPhotoStorageKey(file: File): Promise<string> {
+  const fallbackParts = [file.name, `${file.size}`, `${file.lastModified}`, file.type]
+  const fallbackKey = `${STORAGE_KEY_PREFIX}${fallbackParts
+    .map((part) => encodeURIComponent(part))
+    .join('|')}`
+  if (!window.crypto?.subtle) return fallbackKey
+  try {
+    const bytes = await file.arrayBuffer()
+    const digest = await window.crypto.subtle.digest('SHA-256', bytes)
+    const hash = Array.from(new Uint8Array(digest))
+      .map((value) => value.toString(16).padStart(2, '0'))
+      .join('')
+    return `${STORAGE_KEY_PREFIX}${hash}`
+  } catch {
+    return fallbackKey
+  }
+}
+
 function applyCurvePoints(value: number, points: CurvePoint[]): number {
   if (points.length < 2) return clamp(value)
   const x = clamp01(value / 255)
@@ -543,9 +571,17 @@ function App() {
   const [patches, setPatches] = useState<PatchStamp[]>([])
   const [pendingPatchSource, setPendingPatchSource] = useState<{ x: number; y: number } | null>(null)
   const [cropState, setCropState] = useState<CropState>({ x: 0, y: 0, width: 100, height: 100 })
+  const [isCropToolActive, setIsCropToolActive] = useState(false)
+  const [activeCropInteraction, setActiveCropInteraction] = useState<CropInteraction | null>(null)
   const [photoStorageKey, setPhotoStorageKey] = useState<string | null>(null)
   const [mobileEditorTab, setMobileEditorTab] = useState<MobileEditorTab>('adjustments')
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false)
+  const cropInteractionRef = useRef<{
+    mode: CropInteraction
+    startX: number
+    startY: number
+    startCrop: CropState
+  } | null>(null)
 
   const currentGuide = useMemo(() => guideSteps[guideIndex], [guideIndex])
   const [curveShadows, curveMidtones, curveHighlights] = useMemo(
@@ -558,6 +594,11 @@ function App() {
     [curveShadows, curveMidtones, curveHighlights, curvePoints],
   )
   const curveControls = useMemo(() => getCurveControlsForTab(curveGraphTab), [curveGraphTab])
+  const retouchModeOptions: { key: RetouchMode; label: string }[] = [
+    { key: 'none', label: 'Off' },
+    { key: 'blemish', label: 'Blemish' },
+    { key: 'patch', label: 'Patch' },
+  ]
   const renderControlRows = (controls: ControlConfig[], idPrefix = '') =>
     controls.map((control) => (
       <div className="control-row" key={`${idPrefix}${control.key}`}>
@@ -574,6 +615,20 @@ function App() {
         />
       </div>
     ))
+  const renderRetouchModeButtons = () => (
+    <div className="retouch-actions" role="tablist" aria-label="Retouch mode">
+      {retouchModeOptions.map((option) => (
+        <button
+          key={option.key}
+          type="button"
+          className={`mini-tab ${retouchMode === option.key ? 'active' : ''}`}
+          onClick={() => setRetouchModeAndResetPatch(option.key)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  )
 
   useEffect(() => {
     const focusTarget = document.getElementById(currentGuide.focus)
@@ -736,7 +791,7 @@ function App() {
     const image = new Image()
     const objectUrl = URL.createObjectURL(file)
 
-    image.onload = () => {
+    image.onload = async () => {
       const sourceCanvas = sourceCanvasRef.current
       const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true })
       const canvas = canvasRef.current
@@ -753,8 +808,7 @@ function App() {
       const scale = Math.min(1, maxWidth / image.width)
       canvas.width = Math.round(image.width * scale)
       canvas.height = Math.round(image.height * scale)
-      const storageKeyParts = [file.name, `${file.size}`, `${file.lastModified}`, file.type]
-      const storageKey = `${STORAGE_KEY_PREFIX}${storageKeyParts.map((part) => encodeURIComponent(part)).join('|')}`
+      const storageKey = await buildPhotoStorageKey(file)
 
       const fallbackCurvePoints = createDefaultCurvePoints()
       let restoredState = defaultState
@@ -892,8 +946,97 @@ function App() {
     loadImageFile(file)
   }
 
+  const getCanvasPercentPoint = (
+    event: Pick<React.PointerEvent<HTMLElement>, 'clientX' | 'clientY'>,
+  ): { x: number; y: number } | null => {
+    const canvas = canvasRef.current
+    if (!canvas) return null
+    const rect = canvas.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    return {
+      x: clamp01((event.clientX - rect.left) / rect.width) * 100,
+      y: clamp01((event.clientY - rect.top) / rect.height) * 100,
+    }
+  }
+
+  const beginCropInteraction = (mode: CropInteraction, x: number, y: number) => {
+    cropInteractionRef.current = {
+      mode,
+      startX: x,
+      startY: y,
+      startCrop: { ...cropState },
+    }
+    setActiveCropInteraction(mode)
+  }
+
+  const onCropOverlayPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!imageLoaded || !isCropToolActive) return
+    const point = getCanvasPercentPoint(event)
+    if (!point) return
+    event.preventDefault()
+    beginCropInteraction('draw', point.x, point.y)
+    setCropState({ x: point.x, y: point.y, width: 1, height: 1 })
+  }
+
+  const onCropBoxPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!imageLoaded || !isCropToolActive) return
+    const point = getCanvasPercentPoint(event)
+    if (!point) return
+    event.preventDefault()
+    event.stopPropagation()
+    beginCropInteraction('move', point.x, point.y)
+  }
+
+  const onCropResizeHandlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!imageLoaded || !isCropToolActive) return
+    const point = getCanvasPercentPoint(event)
+    if (!point) return
+    event.preventDefault()
+    event.stopPropagation()
+    beginCropInteraction('resize', point.x, point.y)
+  }
+
+  const onCropOverlayPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const interaction = cropInteractionRef.current
+    if (!interaction) return
+    const point = getCanvasPercentPoint(event)
+    if (!point) return
+    event.preventDefault()
+    const dx = point.x - interaction.startX
+    const dy = point.y - interaction.startY
+
+    if (interaction.mode === 'draw') {
+      const x = Math.max(0, Math.min(interaction.startX, interaction.startX + dx))
+      const y = Math.max(0, Math.min(interaction.startY, interaction.startY + dy))
+      const width = Math.max(1, Math.min(100 - x, Math.abs(dx)))
+      const height = Math.max(1, Math.min(100 - y, Math.abs(dy)))
+      setCropState({ x, y, width, height })
+      return
+    }
+
+    if (interaction.mode === 'move') {
+      setCropState((prev) => ({
+        ...prev,
+        x: Math.max(0, Math.min(100 - prev.width, interaction.startCrop.x + dx)),
+        y: Math.max(0, Math.min(100 - prev.height, interaction.startCrop.y + dy)),
+      }))
+      return
+    }
+
+    setCropState((prev) => ({
+      ...prev,
+      width: Math.max(1, Math.min(100 - prev.x, interaction.startCrop.width + dx)),
+      height: Math.max(1, Math.min(100 - prev.y, interaction.startCrop.height + dy)),
+    }))
+  }
+
+  const endCropInteraction = () => {
+    cropInteractionRef.current = null
+    if (activeCropInteraction) setActiveCropInteraction(null)
+  }
+
   const onCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!imageLoaded || retouchMode === 'none') return
+    if (!imageLoaded || isCropToolActive || retouchMode === 'none') return
     const canvas = canvasRef.current
     if (!canvas) return
     const rect = canvas.getBoundingClientRect()
@@ -927,27 +1070,29 @@ function App() {
     setPatches([])
     setPendingPatchSource(null)
     setCropState({ x: 0, y: 0, width: 100, height: 100 })
+    setIsCropToolActive(false)
+    setActiveCropInteraction(null)
+    cropInteractionRef.current = null
     setBlemishSize(25)
     setPatchSize(25)
     setGuideIndex(imageLoaded ? 1 : 0)
   }
 
-  const updateCrop = (field: keyof CropState, value: number) => {
-    setCropState((prev) => {
-      const next = { ...prev, [field]: value }
-      if (field === 'x') next.width = Math.min(next.width, 100 - next.x)
-      if (field === 'y') next.height = Math.min(next.height, 100 - next.y)
-      if (field === 'width') next.width = Math.min(next.width, 100 - next.x)
-      if (field === 'height') next.height = Math.min(next.height, 100 - next.y)
-      next.width = Math.max(1, next.width)
-      next.height = Math.max(1, next.height)
-      return next
-    })
-  }
-
   const setRetouchModeAndResetPatch = (mode: RetouchMode) => {
     setRetouchMode(mode)
+    setIsCropToolActive(false)
     if (mode !== 'patch') setPendingPatchSource(null)
+  }
+
+  const toggleCropTool = () => {
+    setIsCropToolActive((prev) => {
+      const next = !prev
+      if (next) {
+        setRetouchMode('none')
+        setPendingPatchSource(null)
+      }
+      return next
+    })
   }
 
   const clearBlemishes = () => setBlemishes([])
@@ -970,7 +1115,7 @@ function App() {
     link.download = `edited-photo-${Date.now()}.png`
     link.click()
     if (photoStorageKey) window.localStorage.removeItem(photoStorageKey)
-    setNoticeMessage('Saved. Local browser draft cleared for this photo.')
+    setNoticeMessage('Image saved. Draft cleared from browser storage for this photo.')
   }
 
   const nextGuide = () => setGuideIndex((prev) => (prev + 1) % guideSteps.length)
@@ -983,7 +1128,7 @@ function App() {
           <h1>Photo Editor</h1>
           <p className="subtitle">React + TypeScript. Fully client-side for privacy and speed.</p>
           <p className="persist-hint">
-            Draft edits auto-save in your browser for this photo and are cleared after you click Save.
+            Draft edits auto-save in your browser for this photo and are cleared when you click Save.
           </p>
         </div>
         <div className="actions">
@@ -1009,8 +1154,72 @@ function App() {
               height={720}
               aria-label="Photo preview canvas"
               onClick={onCanvasClick}
-              style={{ cursor: imageLoaded && retouchMode !== 'none' ? 'crosshair' : 'default' }}
+              style={{
+                cursor:
+                  imageLoaded && (retouchMode !== 'none' || isCropToolActive)
+                    ? isCropToolActive && activeCropInteraction === 'move'
+                      ? 'move'
+                      : 'crosshair'
+                    : 'default',
+              }}
             />
+            {imageLoaded && (
+              <div
+                className={`crop-overlay ${isCropToolActive ? 'is-active' : ''}`}
+                onPointerDown={onCropOverlayPointerDown}
+                onPointerMove={onCropOverlayPointerMove}
+                onPointerUp={endCropInteraction}
+                onPointerLeave={endCropInteraction}
+                aria-hidden="true"
+              >
+                <div
+                  className="crop-box"
+                  style={{
+                    left: `${cropState.x}%`,
+                    top: `${cropState.y}%`,
+                    width: `${cropState.width}%`,
+                    height: `${cropState.height}%`,
+                  }}
+                  onPointerDown={onCropBoxPointerDown}
+                >
+                  <div className="crop-resize-handle" onPointerDown={onCropResizeHandlePointerDown} />
+                </div>
+              </div>
+            )}
+            {imageLoaded && (
+              <div className="retouch-overlay" aria-hidden="true">
+                {blemishes.map((spot, index) => (
+                  <div
+                    key={`blemish-${index}`}
+                    className="retouch-marker blemish"
+                    style={{
+                      left: `${spot.x * 100}%`,
+                      top: `${spot.y * 100}%`,
+                      width: `${Math.max(8, spot.size)}px`,
+                      height: `${Math.max(8, spot.size)}px`,
+                    }}
+                  />
+                ))}
+                {patches.map((patch, index) => (
+                  <div key={`patch-${index}`}>
+                    <div
+                      className="retouch-marker patch-source"
+                      style={{ left: `${patch.source.x * 100}%`, top: `${patch.source.y * 100}%` }}
+                    />
+                    <div
+                      className="retouch-marker patch-target"
+                      style={{ left: `${patch.target.x * 100}%`, top: `${patch.target.y * 100}%` }}
+                    />
+                  </div>
+                ))}
+                {pendingPatchSource && (
+                  <div
+                    className="retouch-marker patch-source pending"
+                    style={{ left: `${pendingPatchSource.x * 100}%`, top: `${pendingPatchSource.y * 100}%` }}
+                  />
+                )}
+              </div>
+            )}
             {!imageLoaded && (
               <div className="empty-state">
                 <h2>Start with a photo</h2>
@@ -1114,90 +1323,36 @@ function App() {
             <div className="control-grid">{renderControlRows(controlGroups.effectsControls)}</div>
           </details>
 
-          <details>
+          <details id="cropSection">
             <summary>Crop</summary>
             <div className="control-grid">
-              <div className="control-row">
-                <label htmlFor="cropX">Crop X</label>
-                <strong>{cropState.x}%</strong>
-                <input
-                  id="cropX"
-                  type="range"
-                  min={0}
-                  max={99}
-                  step={1}
-                  value={cropState.x}
-                  onChange={(event) => updateCrop('x', Number(event.target.value))}
-                />
+              <p className="graph-help">
+                Enable crop mode, then drag on the image to draw the crop area. Drag inside the box to move it,
+                or drag the corner handle to resize.
+              </p>
+              <div className="retouch-actions">
+                <button id="cropToolButton" className="btn primary" type="button" onClick={toggleCropTool}>
+                  {isCropToolActive ? 'Done Cropping' : 'Start Crop Selection'}
+                </button>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() => setCropState({ x: 0, y: 0, width: 100, height: 100 })}
+                >
+                  Reset Crop
+                </button>
               </div>
-              <div className="control-row">
-                <label htmlFor="cropY">Crop Y</label>
-                <strong>{cropState.y}%</strong>
-                <input
-                  id="cropY"
-                  type="range"
-                  min={0}
-                  max={99}
-                  step={1}
-                  value={cropState.y}
-                  onChange={(event) => updateCrop('y', Number(event.target.value))}
-                />
-              </div>
-              <div className="control-row">
-                <label htmlFor="cropWidth">Crop Width</label>
-                <strong>{cropState.width}%</strong>
-                <input
-                  id="cropWidth"
-                  type="range"
-                  min={1}
-                  max={100 - cropState.x}
-                  step={1}
-                  value={cropState.width}
-                  onChange={(event) => updateCrop('width', Number(event.target.value))}
-                />
-              </div>
-              <div className="control-row">
-                <label htmlFor="cropHeight">Crop Height</label>
-                <strong>{cropState.height}%</strong>
-                <input
-                  id="cropHeight"
-                  type="range"
-                  min={1}
-                  max={100 - cropState.y}
-                  step={1}
-                  value={cropState.height}
-                  onChange={(event) => updateCrop('height', Number(event.target.value))}
-                />
-              </div>
+              <p className="graph-help">
+                Selection: x {Math.round(cropState.x)}%, y {Math.round(cropState.y)}%, w{' '}
+                {Math.round(cropState.width)}%, h {Math.round(cropState.height)}%
+              </p>
             </div>
           </details>
 
-          <details>
+          <details id="retouchSection">
             <summary>Retouch (Blemish / Patch)</summary>
             <div className="control-grid">
-              <div className="retouch-actions" role="tablist" aria-label="Retouch mode">
-                <button
-                  type="button"
-                  className={`mini-tab ${retouchMode === 'none' ? 'active' : ''}`}
-                  onClick={() => setRetouchModeAndResetPatch('none')}
-                >
-                  Off
-                </button>
-                <button
-                  type="button"
-                  className={`mini-tab ${retouchMode === 'blemish' ? 'active' : ''}`}
-                  onClick={() => setRetouchModeAndResetPatch('blemish')}
-                >
-                  Blemish
-                </button>
-                <button
-                  type="button"
-                  className={`mini-tab ${retouchMode === 'patch' ? 'active' : ''}`}
-                  onClick={() => setRetouchModeAndResetPatch('patch')}
-                >
-                  Patch
-                </button>
-              </div>
+              {renderRetouchModeButtons()}
               <div className="control-row">
                 <label htmlFor="blemishSize">Blemish Size</label>
                 <strong>{blemishSize}</strong>
@@ -1225,8 +1380,8 @@ function App() {
                 />
               </div>
               <p className="graph-help">
-                Click the preview while a retouch mode is active. Patch mode uses two clicks: source then
-                destination.
+                Select blemish or patch mode, then click directly on the image. Patch mode uses two clicks:
+                source area first, then destination area.
               </p>
               <div className="retouch-actions">
                 <button className="btn" type="button" onClick={clearBlemishes}>
@@ -1351,26 +1506,23 @@ function App() {
                 <>
                   <h2>Crop</h2>
                   <div className="control-grid">
-                    <div className="control-row">
-                      <label htmlFor="m-cropX">Crop X</label>
-                      <strong>{cropState.x}%</strong>
-                      <input id="m-cropX" type="range" min={0} max={99} step={1} value={cropState.x} onChange={(event) => updateCrop('x', Number(event.target.value))} />
+                    <p className="graph-help">Use Start Crop Selection, then drag on the image to pick the crop area.</p>
+                    <div className="retouch-actions">
+                      <button className="btn primary" type="button" onClick={toggleCropTool}>
+                        {isCropToolActive ? 'Done Cropping' : 'Start Crop Selection'}
+                      </button>
+                      <button
+                        className="btn"
+                        type="button"
+                        onClick={() => setCropState({ x: 0, y: 0, width: 100, height: 100 })}
+                      >
+                        Reset Crop
+                      </button>
                     </div>
-                    <div className="control-row">
-                      <label htmlFor="m-cropY">Crop Y</label>
-                      <strong>{cropState.y}%</strong>
-                      <input id="m-cropY" type="range" min={0} max={99} step={1} value={cropState.y} onChange={(event) => updateCrop('y', Number(event.target.value))} />
-                    </div>
-                    <div className="control-row">
-                      <label htmlFor="m-cropWidth">Crop Width</label>
-                      <strong>{cropState.width}%</strong>
-                      <input id="m-cropWidth" type="range" min={1} max={100 - cropState.x} step={1} value={cropState.width} onChange={(event) => updateCrop('width', Number(event.target.value))} />
-                    </div>
-                    <div className="control-row">
-                      <label htmlFor="m-cropHeight">Crop Height</label>
-                      <strong>{cropState.height}%</strong>
-                      <input id="m-cropHeight" type="range" min={1} max={100 - cropState.y} step={1} value={cropState.height} onChange={(event) => updateCrop('height', Number(event.target.value))} />
-                    </div>
+                    <p className="graph-help">
+                      Selection: x {Math.round(cropState.x)}%, y {Math.round(cropState.y)}%, w{' '}
+                      {Math.round(cropState.width)}%, h {Math.round(cropState.height)}%
+                    </p>
                   </div>
                 </>
               )}
@@ -1378,11 +1530,7 @@ function App() {
                 <>
                   <h2>Retouch</h2>
                   <div className="control-grid">
-                    <div className="retouch-actions" role="tablist" aria-label="Retouch mode">
-                      <button type="button" className={`mini-tab ${retouchMode === 'none' ? 'active' : ''}`} onClick={() => setRetouchModeAndResetPatch('none')}>Off</button>
-                      <button type="button" className={`mini-tab ${retouchMode === 'blemish' ? 'active' : ''}`} onClick={() => setRetouchModeAndResetPatch('blemish')}>Blemish</button>
-                      <button type="button" className={`mini-tab ${retouchMode === 'patch' ? 'active' : ''}`} onClick={() => setRetouchModeAndResetPatch('patch')}>Patch</button>
-                    </div>
+                    {renderRetouchModeButtons()}
                     <div className="control-row">
                       <label htmlFor="m-blemishSize">Blemish Size</label>
                       <strong>{blemishSize}</strong>
@@ -1401,6 +1549,10 @@ function App() {
                         Clear Patches ({patches.length})
                       </button>
                     </div>
+                    <p className="graph-help">
+                      Tap directly on the photo to select blemish/patch areas. Patch requires source then
+                      destination taps.
+                    </p>
                   </div>
                 </>
               )}
