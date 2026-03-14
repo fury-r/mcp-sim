@@ -87,6 +87,30 @@ See `/examples/scenario.yaml` for a complete example. A scenario supports:
 - per-step MCP calls with `tool`, `input`, optional `expect`, `save_as`, `retries`, `timeout_ms`
 - optional `redact` rules (`pattern` and/or `pointer`) for sanitized logs and fixtures
 
+## Release and Publish Flow
+
+Flow diagram:
+
+1. Code is pushed to `master` (including merged PRs).
+2. `Release Tag` workflow runs.
+3. Version is bumped and committed.
+4. A Git tag `vX.Y.Z` is created and pushed.
+5. `Publish to npm` workflow runs.
+6. Package is published to npm registry.
+
+Mermaid workflow:
+
+```mermaid
+flowchart TD
+  A[Push or Merge to master] --> B[GitHub Action: Release Tag]
+  B --> C[Determine Next Version]
+  C --> D[Commit package.json and package-lock.json]
+  D --> E[Create and Push Tag vX.Y.Z]
+  E --> F[GitHub Action: Publish to npm]
+  F --> G[Verify Version and Install Dependencies]
+  G --> H[npm publish --access public --provenance]
+```
+
 ## Development
 
 ```bash
