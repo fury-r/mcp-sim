@@ -160,6 +160,29 @@ canvas {
   overflow: auto;
 }
 
+.mobile-editor {
+  display: none;
+}
+
+.mobile-sheet {
+  margin: 0.4rem 0.4rem 0.6rem;
+  border-radius: 0.9rem 0.9rem 0.4rem 0.4rem;
+}
+
+.mobile-sheet h2 {
+  margin: 0.4rem 0.75rem 0;
+  font-size: 0.95rem;
+}
+
+.mobile-tab-strip {
+  display: flex;
+  gap: 0.35rem;
+  overflow-x: auto;
+  padding: 0.4rem;
+  background: rgba(15, 23, 42, 0.95);
+  border-top: 1px solid var(--border);
+}
+
 details {
   border: 1px solid var(--border);
   border-radius: 0.65rem;
@@ -308,5 +331,30 @@ details[open] summary {
 
   .controls-panel {
     max-height: none;
+  }
+
+  .desktop-controls {
+    display: none;
+  }
+
+  .preview-panel {
+    margin-bottom: 7.25rem;
+  }
+
+  .mobile-editor {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    background: rgba(2, 6, 23, 0.92);
+    backdrop-filter: blur(4px);
+    border-top: 1px solid var(--border);
+  }
+
+  .mobile-sheet {
+    max-height: 42vh;
+    overflow: auto;
   }
 }

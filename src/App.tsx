@@ -42,6 +42,7 @@ type GuideStep = {
 type CurvesViewMode = 'sliders' | 'graph'
 type CurveGraphTab = 'master' | 'red' | 'green' | 'blue'
 type RetouchMode = 'none' | 'blemish' | 'patch'
+type MobileEditorTab = 'adjustments' | 'curves' | 'hsl' | 'effects' | 'crop' | 'retouch'
 
 type CurvePoint = {
   x: number
@@ -543,6 +544,8 @@ function App() {
   const [pendingPatchSource, setPendingPatchSource] = useState<{ x: number; y: number } | null>(null)
   const [cropState, setCropState] = useState<CropState>({ x: 0, y: 0, width: 100, height: 100 })
   const [photoStorageKey, setPhotoStorageKey] = useState<string | null>(null)
+  const [mobileEditorTab, setMobileEditorTab] = useState<MobileEditorTab>('adjustments')
+  const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false)
 
   const currentGuide = useMemo(() => guideSteps[guideIndex], [guideIndex])
   const [curveShadows, curveMidtones, curveHighlights] = useMemo(
@@ -555,6 +558,22 @@ function App() {
     [curveShadows, curveMidtones, curveHighlights, curvePoints],
   )
   const curveControls = useMemo(() => getCurveControlsForTab(curveGraphTab), [curveGraphTab])
+  const renderControlRows = (controls: ControlConfig[], idPrefix = '') =>
+    controls.map((control) => (
+      <div className="control-row" key={`${idPrefix}${control.key}`}>
+        <label htmlFor={`${idPrefix}${control.key}`}>{control.label}</label>
+        <strong>{editorState[control.key]}</strong>
+        <input
+          id={`${idPrefix}${control.key}`}
+          type="range"
+          min={control.min}
+          max={control.max}
+          step={control.step}
+          value={editorState[control.key]}
+          onChange={(event) => updateControl(control.key, Number(event.target.value))}
+        />
+      </div>
+    ))
 
   useEffect(() => {
     const focusTarget = document.getElementById(currentGuide.focus)
@@ -992,26 +1011,10 @@ function App() {
           </div>
         </section>
 
-        <aside className="controls-panel card">
+        <aside className="controls-panel card desktop-controls">
           <details open id="basicSection">
             <summary>Basic Adjustments</summary>
-            <div className="control-grid">
-              {controlGroups.basicControls.map((control) => (
-                <div className="control-row" key={control.key}>
-                  <label htmlFor={control.key}>{control.label}</label>
-                  <strong>{editorState[control.key]}</strong>
-                  <input
-                    id={control.key}
-                    type="range"
-                    min={control.min}
-                    max={control.max}
-                    step={control.step}
-                    value={editorState[control.key]}
-                    onChange={(event) => updateControl(control.key, Number(event.target.value))}
-                  />
-                </div>
-              ))}
-            </div>
+            <div className="control-grid">{renderControlRows(controlGroups.basicControls)}</div>
           </details>
 
           <details id="curvesSection">
@@ -1037,23 +1040,7 @@ function App() {
               </button>
             </div>
             {curvesViewMode === 'sliders' ? (
-              <div className="control-grid">
-                {controlGroups.curvesControls.map((control) => (
-                  <div className="control-row" key={control.key}>
-                    <label htmlFor={control.key}>{control.label}</label>
-                    <strong>{editorState[control.key]}</strong>
-                    <input
-                      id={control.key}
-                      type="range"
-                      min={control.min}
-                      max={control.max}
-                      step={control.step}
-                      value={editorState[control.key]}
-                      onChange={(event) => updateControl(control.key, Number(event.target.value))}
-                    />
-                  </div>
-                ))}
-              </div>
+              <div className="control-grid">{renderControlRows(controlGroups.curvesControls)}</div>
             ) : (
               <div className="curves-graph-wrap">
                 <div className="curves-tabs" role="tablist" aria-label="Curve channel tabs">
@@ -1099,21 +1086,7 @@ function App() {
                 </svg>
                 <p className="graph-help">Click to add curve points. Drag points to shape the curve.</p>
                 <div className="control-grid">
-                  {curveControls.map((control) => (
-                    <div className="control-row" key={control.key}>
-                      <label htmlFor={`graph-${control.key}`}>{control.label}</label>
-                      <strong>{editorState[control.key]}</strong>
-                      <input
-                        id={`graph-${control.key}`}
-                        type="range"
-                        min={control.min}
-                        max={control.max}
-                        step={control.step}
-                        value={editorState[control.key]}
-                        onChange={(event) => updateControl(control.key, Number(event.target.value))}
-                      />
-                    </div>
-                  ))}
+                  {renderControlRows(curveControls, 'graph-')}
                 </div>
               </div>
             )}
@@ -1121,44 +1094,12 @@ function App() {
 
           <details id="hslSection">
             <summary>HSL</summary>
-            <div className="control-grid">
-              {controlGroups.hslControls.map((control) => (
-                <div className="control-row" key={control.key}>
-                  <label htmlFor={control.key}>{control.label}</label>
-                  <strong>{editorState[control.key]}</strong>
-                  <input
-                    id={control.key}
-                    type="range"
-                    min={control.min}
-                    max={control.max}
-                    step={control.step}
-                    value={editorState[control.key]}
-                    onChange={(event) => updateControl(control.key, Number(event.target.value))}
-                  />
-                </div>
-              ))}
-            </div>
+            <div className="control-grid">{renderControlRows(controlGroups.hslControls)}</div>
           </details>
 
           <details>
             <summary>Creative Effects</summary>
-            <div className="control-grid">
-              {controlGroups.effectsControls.map((control) => (
-                <div className="control-row" key={control.key}>
-                  <label htmlFor={control.key}>{control.label}</label>
-                  <strong>{editorState[control.key]}</strong>
-                  <input
-                    id={control.key}
-                    type="range"
-                    min={control.min}
-                    max={control.max}
-                    step={control.step}
-                    value={editorState[control.key]}
-                    onChange={(event) => updateControl(control.key, Number(event.target.value))}
-                  />
-                </div>
-              ))}
-            </div>
+            <div className="control-grid">{renderControlRows(controlGroups.effectsControls)}</div>
           </details>
 
           <details>
@@ -1312,6 +1253,161 @@ function App() {
             </div>
           </section>
         </aside>
+
+        <section className="mobile-editor" aria-label="Mobile edit tabs">
+          <div className="mobile-tab-strip" role="tablist" aria-label="Edit categories">
+            {(
+              [
+                ['adjustments', 'Adjust'],
+                ['curves', 'Curves'],
+                ['hsl', 'HSL'],
+                ['effects', 'Effects'],
+                ['crop', 'Crop'],
+                ['retouch', 'Retouch'],
+              ] as [MobileEditorTab, string][]
+            ).map(([tab, label]) => (
+              <button
+                key={tab}
+                className={`mini-tab ${mobileEditorTab === tab ? 'active' : ''}`}
+                type="button"
+                role="tab"
+                aria-selected={mobileEditorTab === tab}
+                onClick={() => {
+                  setMobileEditorTab(tab)
+                  setIsMobileSheetOpen(true)
+                }}
+              >
+                {label}
+              </button>
+            ))}
+            <button className="mini-tab" type="button" onClick={() => setIsMobileSheetOpen((prev) => !prev)}>
+              {isMobileSheetOpen ? 'Hide' : 'Show'}
+            </button>
+          </div>
+
+          {isMobileSheetOpen && (
+            <div className="mobile-sheet card">
+              {mobileEditorTab === 'adjustments' && (
+                <>
+                  <h2>Adjustments</h2>
+                  <div className="control-grid">{renderControlRows(controlGroups.basicControls, 'm-')}</div>
+                </>
+              )}
+              {mobileEditorTab === 'curves' && (
+                <>
+                  <h2>Curves</h2>
+                  <div className="curves-tabs" role="tablist" aria-label="Curve channel tabs">
+                    {curveGraphTabs.map((tab) => (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={curveGraphTab === tab.key}
+                        className={`mini-tab ${curveGraphTab === tab.key ? 'active' : ''}`}
+                        onClick={() => setCurveGraphTab(tab.key)}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <svg
+                    className="curve-graph"
+                    viewBox="0 0 100 100"
+                    aria-label={`${curveGraphTab} curve graph`}
+                    onClick={onGraphClick}
+                    onPointerMove={onGraphPointerMove}
+                    onPointerUp={onGraphPointerUp}
+                    onPointerLeave={onGraphPointerUp}
+                  >
+                    <rect x="0" y="0" width="100" height="100" fill="transparent" />
+                    <line x1="0" y1="100" x2="100" y2="0" className="curve-graph-base" />
+                    <path d={curvePath} className="curve-graph-line" style={{ color: curveGraphTabColors[curveGraphTab] }} />
+                    {curvePoints.map((point, index) => (
+                      <circle
+                        key={`mobile-${curveGraphTab}-${index}`}
+                        cx={point.x * 100}
+                        cy={100 - point.y * 100}
+                        r={index === 0 || index === curvePoints.length - 1 ? 1.2 : 1.8}
+                        className="curve-point"
+                        onPointerDown={(event) => onGraphPointerDown(event, index)}
+                      />
+                    ))}
+                  </svg>
+                  <div className="control-grid">{renderControlRows(curveControls, 'm-graph-')}</div>
+                </>
+              )}
+              {mobileEditorTab === 'hsl' && (
+                <>
+                  <h2>HSL</h2>
+                  <div className="control-grid">{renderControlRows(controlGroups.hslControls, 'm-')}</div>
+                </>
+              )}
+              {mobileEditorTab === 'effects' && (
+                <>
+                  <h2>Effects</h2>
+                  <div className="control-grid">{renderControlRows(controlGroups.effectsControls, 'm-')}</div>
+                </>
+              )}
+              {mobileEditorTab === 'crop' && (
+                <>
+                  <h2>Crop</h2>
+                  <div className="control-grid">
+                    <div className="control-row">
+                      <label htmlFor="m-cropX">Crop X</label>
+                      <strong>{cropState.x}%</strong>
+                      <input id="m-cropX" type="range" min={0} max={99} step={1} value={cropState.x} onChange={(event) => updateCrop('x', Number(event.target.value))} />
+                    </div>
+                    <div className="control-row">
+                      <label htmlFor="m-cropY">Crop Y</label>
+                      <strong>{cropState.y}%</strong>
+                      <input id="m-cropY" type="range" min={0} max={99} step={1} value={cropState.y} onChange={(event) => updateCrop('y', Number(event.target.value))} />
+                    </div>
+                    <div className="control-row">
+                      <label htmlFor="m-cropWidth">Crop Width</label>
+                      <strong>{cropState.width}%</strong>
+                      <input id="m-cropWidth" type="range" min={1} max={100 - cropState.x} step={1} value={cropState.width} onChange={(event) => updateCrop('width', Number(event.target.value))} />
+                    </div>
+                    <div className="control-row">
+                      <label htmlFor="m-cropHeight">Crop Height</label>
+                      <strong>{cropState.height}%</strong>
+                      <input id="m-cropHeight" type="range" min={1} max={100 - cropState.y} step={1} value={cropState.height} onChange={(event) => updateCrop('height', Number(event.target.value))} />
+                    </div>
+                  </div>
+                </>
+              )}
+              {mobileEditorTab === 'retouch' && (
+                <>
+                  <h2>Retouch</h2>
+                  <div className="control-grid">
+                    <div className="retouch-actions" role="tablist" aria-label="Retouch mode">
+                      <button type="button" className={`mini-tab ${retouchMode === 'none' ? 'active' : ''}`} onClick={() => { setRetouchMode('none'); setPendingPatchSource(null) }}>Off</button>
+                      <button type="button" className={`mini-tab ${retouchMode === 'blemish' ? 'active' : ''}`} onClick={() => { setRetouchMode('blemish'); setPendingPatchSource(null) }}>Blemish</button>
+                      <button type="button" className={`mini-tab ${retouchMode === 'patch' ? 'active' : ''}`} onClick={() => setRetouchMode('patch')}>Patch</button>
+                    </div>
+                    <div className="control-row">
+                      <label htmlFor="m-blemishSize">Blemish Size</label>
+                      <strong>{blemishSize}</strong>
+                      <input id="m-blemishSize" type="range" min={1} max={100} step={1} value={blemishSize} onChange={(event) => setBlemishSize(Number(event.target.value))} />
+                    </div>
+                    <div className="control-row">
+                      <label htmlFor="m-patchSize">Patch Size</label>
+                      <strong>{patchSize}</strong>
+                      <input id="m-patchSize" type="range" min={1} max={100} step={1} value={patchSize} onChange={(event) => setPatchSize(Number(event.target.value))} />
+                    </div>
+                    <div className="retouch-actions">
+                      <button className="btn" type="button" onClick={() => setBlemishes([])}>
+                        Clear Blemishes ({blemishes.length})
+                      </button>
+                      <button className="btn" type="button" onClick={() => { setPatches([]); setPendingPatchSource(null) }}>
+                        Clear Patches ({patches.length})
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </section>
       </main>
     </div>
   )
