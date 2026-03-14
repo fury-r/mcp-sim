@@ -245,6 +245,16 @@ canvas {
   display: none;
 }
 
+.created-by {
+  margin-top: 1rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.created-by a {
+  color: var(--accent);
+}
+
 .mobile-sheet {
   margin: 0.4rem 0.4rem 0.6rem;
   border-radius: 0.9rem 0.9rem 0.4rem 0.4rem;

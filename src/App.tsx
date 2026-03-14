@@ -1560,6 +1560,12 @@ function App() {
           )}
         </section>
       </main>
+      <footer className="created-by">
+        Created by{' '}
+        <a href="https://github.com/fury-r" target="_blank" rel="noreferrer">
+          fury-r
+        </a>
+      </footer>
     </div>
   )
 }
