@@ -1332,7 +1332,7 @@ function App() {
       <header className="topbar">
         <div>
           <h1>Photo Editor Online</h1>
-          <p className="subtitle">Free, fast and privacy-first for people looking for photo editors online.</p>
+          <p className="subtitle">Free, fast and privacy-first photo editing in your browser.</p>
           <p className="persist-hint">
             Draft edits auto-save in your browser for this photo and are cleared when you click Save.
           </p>
