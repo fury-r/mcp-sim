@@ -175,6 +175,7 @@ const CURVE_SCALE = {
 }
 
 const GRAIN_INTENSITY_SCALE = 0.9
+// Keep this a power of two because we wrap hash indices with `& (GRAIN_NOISE_LUT_SIZE - 1)`.
 const GRAIN_NOISE_LUT_SIZE = 1024
 const GRAIN_HASH_X_PRIME = 73856093
 const GRAIN_HASH_Y_PRIME = 19349663
