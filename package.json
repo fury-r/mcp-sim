@@ -1,6 +1,6 @@
 {
   "name": "mcp-mock-sim",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "CLI tool for running, recording and replaying MCP tool-call scenarios",
   "main": "dist/cli.js",
   "bin": {
