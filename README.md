@@ -7,6 +7,7 @@ CLI for running, recording, replaying, and validating MCP tool-call scenarios.
 ```bash
 npm install
 npm run build
+npm link
 ```
 
 Run locally from source:
