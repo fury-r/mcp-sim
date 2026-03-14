@@ -351,6 +351,7 @@ details[open] summary {
   height: auto;
   aspect-ratio: 1 / 1;
   display: block;
+  touch-action: none;
   border: 1px solid var(--border);
   border-radius: 0.55rem;
   background: rgba(2, 6, 23, 0.6);
