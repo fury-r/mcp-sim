@@ -41,6 +41,31 @@ type GuideStep = {
 
 type CurvesViewMode = 'sliders' | 'graph'
 type CurveGraphTab = 'master' | 'red' | 'green' | 'blue'
+type RetouchMode = 'none' | 'blemish' | 'patch'
+
+type CurvePoint = {
+  x: number
+  y: number
+}
+
+type CropState = {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+type BlemishSpot = {
+  x: number
+  y: number
+  size: number
+}
+
+type PatchStamp = {
+  source: { x: number; y: number }
+  target: { x: number; y: number }
+  size: number
+}
 
 const controlGroups: Record<string, ControlConfig[]> = {
   basicControls: [
@@ -118,7 +143,7 @@ const guideSteps: GuideStep[] = [
     focus: 'hslSection',
   },
   {
-    text: '5/5 Add creative effects, then download your final edited image.',
+    text: '5/5 Add creative effects, then save your final edited image.',
     focus: 'downloadButton',
   },
 ]
@@ -131,6 +156,8 @@ const CURVE_SCALE = {
 
 const GRAIN_INTENSITY_SCALE = 0.9
 const CURVE_GRAPH_SAMPLES = 32
+const CURVE_POINT_MIN_GAP = 0.02
+const STORAGE_KEY_PREFIX = 'photo-editor:draft:'
 const curveGraphTabs: { key: CurveGraphTab; label: string; color: string }[] = [
   { key: 'master', label: 'Master', color: '#e5e7eb' },
   { key: 'red', label: 'R', color: '#ef4444' },
@@ -143,6 +170,10 @@ const curveGraphTabColors = Object.fromEntries(
 
 function clamp(value: number): number {
   return Math.max(0, Math.min(255, value))
+}
+
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value))
 }
 
 function applyCurve(value: number, shadows: number, mids: number, highlights: number): number {
@@ -235,17 +266,69 @@ function getCurveGraphValues(tab: CurveGraphTab, state: EditorState): [number, n
   return [state.curveBlue, state.curveBlue, state.curveBlue]
 }
 
-function buildCurvePath(shadows: number, midtones: number, highlights: number): string {
-  const points: string[] = []
+function createDefaultCurvePoints(): Record<CurveGraphTab, CurvePoint[]> {
+  return {
+    master: [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+    ],
+    red: [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+    ],
+    green: [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+    ],
+    blue: [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+    ],
+  }
+}
+
+function cloneCurvePoints(pointsByTab: Record<CurveGraphTab, CurvePoint[]>): Record<CurveGraphTab, CurvePoint[]> {
+  return {
+    master: pointsByTab.master.map((point) => ({ ...point })),
+    red: pointsByTab.red.map((point) => ({ ...point })),
+    green: pointsByTab.green.map((point) => ({ ...point })),
+    blue: pointsByTab.blue.map((point) => ({ ...point })),
+  }
+}
+
+function applyCurvePoints(value: number, points: CurvePoint[]): number {
+  if (points.length < 2) return clamp(value)
+  const x = clamp01(value / 255)
+  for (let i = 1; i < points.length; i += 1) {
+    const start = points[i - 1]
+    const end = points[i]
+    if (x <= end.x) {
+      const span = end.x - start.x || 1
+      const t = (x - start.x) / span
+      const y = start.y + (end.y - start.y) * t
+      return clamp(Math.round(clamp01(y) * 255))
+    }
+  }
+  return clamp(Math.round(clamp01(points[points.length - 1].y) * 255))
+}
+
+function buildCurvePath(shadows: number, midtones: number, highlights: number, points: CurvePoint[]): string {
+  const pointsByX = points.slice().sort((left, right) => left.x - right.x)
+  const pointsByXPath = pointsByX.map(
+    (point, index) => `${index === 0 ? 'M' : 'L'} ${(point.x * 100).toFixed(2)} ${(100 - point.y * 100).toFixed(2)}`,
+  )
+  if (pointsByXPath.length > 1) return pointsByXPath.join(' ')
+
+  const sampledPoints: string[] = []
   for (let i = 0; i <= CURVE_GRAPH_SAMPLES; i += 1) {
     const ratio = i / CURVE_GRAPH_SAMPLES
     const input = ratio * 255
     const output = applyCurve(input, shadows, midtones, highlights)
     const x = ratio * 100
     const y = 100 - (output / 255) * 100
-    points.push(`${i === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${y.toFixed(2)}`)
+    sampledPoints.push(`${i === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${y.toFixed(2)}`)
   }
-  return points.join(' ')
+  return sampledPoints.join(' ')
 }
 
 function getCurveControlsForTab(tab: CurveGraphTab): ControlConfig[] {
@@ -255,25 +338,118 @@ function getCurveControlsForTab(tab: CurveGraphTab): ControlConfig[] {
   return controlGroups.curvesControls.filter((control) => control.key === controlKey)
 }
 
+function smoothBlemishes(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  blemishes: BlemishSpot[],
+): void {
+  if (blemishes.length === 0) return
+  const source = new Uint8ClampedArray(data)
+  for (const spot of blemishes) {
+    const cx = Math.round(clamp01(spot.x) * (width - 1))
+    const cy = Math.round(clamp01(spot.y) * (height - 1))
+    const radius = Math.max(2, Math.round((spot.size / 100) * Math.min(width, height) * 0.1))
+    const radiusSquared = radius * radius
+    for (let y = cy - radius; y <= cy + radius; y += 1) {
+      if (y < 0 || y >= height) continue
+      for (let x = cx - radius; x <= cx + radius; x += 1) {
+        if (x < 0 || x >= width) continue
+        const dx = x - cx
+        const dy = y - cy
+        if (dx * dx + dy * dy > radiusSquared) continue
+        let r = 0
+        let g = 0
+        let b = 0
+        let count = 0
+        for (let ky = -1; ky <= 1; ky += 1) {
+          const ny = y + ky
+          if (ny < 0 || ny >= height) continue
+          for (let kx = -1; kx <= 1; kx += 1) {
+            const nx = x + kx
+            if (nx < 0 || nx >= width) continue
+            const idx = (ny * width + nx) * 4
+            r += source[idx]
+            g += source[idx + 1]
+            b += source[idx + 2]
+            count += 1
+          }
+        }
+        if (count === 0) continue
+        const targetIdx = (y * width + x) * 4
+        data[targetIdx] = Math.round(r / count)
+        data[targetIdx + 1] = Math.round(g / count)
+        data[targetIdx + 2] = Math.round(b / count)
+      }
+    }
+  }
+}
+
+function applyPatchStamps(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  patches: PatchStamp[],
+): void {
+  if (patches.length === 0) return
+  const source = new Uint8ClampedArray(data)
+  for (const patch of patches) {
+    const sourceX = Math.round(clamp01(patch.source.x) * (width - 1))
+    const sourceY = Math.round(clamp01(patch.source.y) * (height - 1))
+    const targetX = Math.round(clamp01(patch.target.x) * (width - 1))
+    const targetY = Math.round(clamp01(patch.target.y) * (height - 1))
+    const halfSize = Math.max(2, Math.round((patch.size / 100) * Math.min(width, height) * 0.08))
+    for (let dy = -halfSize; dy <= halfSize; dy += 1) {
+      const sy = sourceY + dy
+      const ty = targetY + dy
+      if (sy < 0 || sy >= height || ty < 0 || ty >= height) continue
+      for (let dx = -halfSize; dx <= halfSize; dx += 1) {
+        const sx = sourceX + dx
+        const tx = targetX + dx
+        if (sx < 0 || sx >= width || tx < 0 || tx >= width) continue
+        const sourceIdx = (sy * width + sx) * 4
+        const targetIdx = (ty * width + tx) * 4
+        data[targetIdx] = source[sourceIdx]
+        data[targetIdx + 1] = source[sourceIdx + 1]
+        data[targetIdx + 2] = source[sourceIdx + 2]
+      }
+    }
+  }
+}
+
 function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const sourceCanvasRef = useRef<HTMLCanvasElement>(document.createElement('canvas'))
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [editorState, setEditorState] = useState<EditorState>(defaultState)
   const [imageLoaded, setImageLoaded] = useState(false)
   const [guideIndex, setGuideIndex] = useState(0)
   const [noticeMessage, setNoticeMessage] = useState('')
   const [curvesViewMode, setCurvesViewMode] = useState<CurvesViewMode>('sliders')
   const [curveGraphTab, setCurveGraphTab] = useState<CurveGraphTab>('master')
+  const [curvePointsByTab, setCurvePointsByTab] = useState<Record<CurveGraphTab, CurvePoint[]>>(
+    createDefaultCurvePoints(),
+  )
+  const [dragPointIndex, setDragPointIndex] = useState<number | null>(null)
   const [isDragOver, setIsDragOver] = useState(false)
+  const [retouchMode, setRetouchMode] = useState<RetouchMode>('none')
+  const [blemishSize, setBlemishSize] = useState(25)
+  const [patchSize, setPatchSize] = useState(25)
+  const [blemishes, setBlemishes] = useState<BlemishSpot[]>([])
+  const [patches, setPatches] = useState<PatchStamp[]>([])
+  const [pendingPatchSource, setPendingPatchSource] = useState<{ x: number; y: number } | null>(null)
+  const [cropState, setCropState] = useState<CropState>({ x: 0, y: 0, width: 100, height: 100 })
+  const [photoStorageKey, setPhotoStorageKey] = useState<string | null>(null)
 
   const currentGuide = useMemo(() => guideSteps[guideIndex], [guideIndex])
   const [curveShadows, curveMidtones, curveHighlights] = useMemo(
     () => getCurveGraphValues(curveGraphTab, editorState),
     [curveGraphTab, editorState],
   )
+  const curvePoints = useMemo(() => curvePointsByTab[curveGraphTab], [curveGraphTab, curvePointsByTab])
   const curvePath = useMemo(
-    () => buildCurvePath(curveShadows, curveMidtones, curveHighlights),
-    [curveShadows, curveMidtones, curveHighlights],
+    () => buildCurvePath(curveShadows, curveMidtones, curveHighlights, curvePoints),
+    [curveShadows, curveMidtones, curveHighlights, curvePoints],
   )
   const curveControls = useMemo(() => getCurveControlsForTab(curveGraphTab), [curveGraphTab])
 
@@ -297,7 +473,16 @@ function App() {
     const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true })
     if (!ctx || !sourceCtx) return
 
-    ctx.drawImage(sourceCanvas, 0, 0, canvas.width, canvas.height)
+    const cropX = clamp01(cropState.x / 100)
+    const cropY = clamp01(cropState.y / 100)
+    const cropWidth = clamp01(cropState.width / 100)
+    const cropHeight = clamp01(cropState.height / 100)
+    const sx = Math.round(cropX * sourceCanvas.width)
+    const sy = Math.round(cropY * sourceCanvas.height)
+    const sw = Math.max(1, Math.round(cropWidth * sourceCanvas.width))
+    const sh = Math.max(1, Math.round(cropHeight * sourceCanvas.height))
+
+    ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
     const data = imageData.data
 
@@ -330,10 +515,16 @@ function App() {
       r = applyCurve(r, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
       g = applyCurve(g, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
       b = applyCurve(b, editorState.curveShadows, editorState.curveMidtones, editorState.curveHighlights)
+      r = applyCurvePoints(r, curvePointsByTab.master)
+      g = applyCurvePoints(g, curvePointsByTab.master)
+      b = applyCurvePoints(b, curvePointsByTab.master)
 
       r = applyCurve(r, editorState.curveRed, editorState.curveRed, editorState.curveRed)
       g = applyCurve(g, editorState.curveGreen, editorState.curveGreen, editorState.curveGreen)
       b = applyCurve(b, editorState.curveBlue, editorState.curveBlue, editorState.curveBlue)
+      r = applyCurvePoints(r, curvePointsByTab.red)
+      g = applyCurvePoints(g, curvePointsByTab.green)
+      b = applyCurvePoints(b, curvePointsByTab.blue)
 
       let [h, s, l] = rgbToHsl(clamp(r), clamp(g), clamp(b))
       h += editorState.hueShift
@@ -364,6 +555,9 @@ function App() {
       data[i + 2] = clamp(b)
     }
 
+    smoothBlemishes(data, canvas.width, canvas.height, blemishes)
+    applyPatchStamps(data, canvas.width, canvas.height, patches)
+
     if (editorState.vignette > 0) {
       const gradient = ctx.createRadialGradient(
         canvas.width / 2,
@@ -382,13 +576,42 @@ function App() {
     } else {
       ctx.putImageData(imageData, 0, 0)
     }
-  }, [editorState, imageLoaded])
+  }, [blemishes, cropState, curvePointsByTab, editorState, imageLoaded, patches])
+
+  useEffect(() => {
+    if (!imageLoaded || !photoStorageKey) return
+    const payload = {
+      editorState,
+      curvePointsByTab,
+      blemishes,
+      patches,
+      cropState,
+      blemishSize,
+      patchSize,
+    }
+    try {
+      window.localStorage.setItem(photoStorageKey, JSON.stringify(payload))
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [
+    blemishSize,
+    blemishes,
+    cropState,
+    curvePointsByTab,
+    editorState,
+    imageLoaded,
+    patchSize,
+    patches,
+    photoStorageKey,
+  ])
 
   const loadImageFile = (file: File) => {
     if (!file.type.startsWith('image/')) {
       setNoticeMessage('Please upload an image file.')
       return
     }
+    const storageKey = `${STORAGE_KEY_PREFIX}${file.name}:${file.size}:${file.lastModified}`
     const image = new Image()
     const objectUrl = URL.createObjectURL(file)
 
@@ -410,6 +633,54 @@ function App() {
       canvas.width = Math.round(image.width * scale)
       canvas.height = Math.round(image.height * scale)
 
+      const fallbackCurvePoints = createDefaultCurvePoints()
+      let restoredState = defaultState
+      let restoredCurvePoints = fallbackCurvePoints
+      let restoredBlemishes: BlemishSpot[] = []
+      let restoredPatches: PatchStamp[] = []
+      let restoredCrop: CropState = { x: 0, y: 0, width: 100, height: 100 }
+      let restoredBlemishSize = 25
+      let restoredPatchSize = 25
+      try {
+        const stored = window.localStorage.getItem(storageKey)
+        if (stored) {
+          const parsed = JSON.parse(stored) as {
+            editorState?: EditorState
+            curvePointsByTab?: Record<CurveGraphTab, CurvePoint[]>
+            blemishes?: BlemishSpot[]
+            patches?: PatchStamp[]
+            cropState?: CropState
+            blemishSize?: number
+            patchSize?: number
+          }
+          if (parsed.editorState) restoredState = { ...defaultState, ...parsed.editorState }
+          if (parsed.curvePointsByTab) {
+            restoredCurvePoints = {
+              master: parsed.curvePointsByTab.master ?? fallbackCurvePoints.master,
+              red: parsed.curvePointsByTab.red ?? fallbackCurvePoints.red,
+              green: parsed.curvePointsByTab.green ?? fallbackCurvePoints.green,
+              blue: parsed.curvePointsByTab.blue ?? fallbackCurvePoints.blue,
+            }
+          }
+          restoredBlemishes = parsed.blemishes ?? []
+          restoredPatches = parsed.patches ?? []
+          restoredCrop = parsed.cropState ?? restoredCrop
+          restoredBlemishSize = parsed.blemishSize ?? restoredBlemishSize
+          restoredPatchSize = parsed.patchSize ?? restoredPatchSize
+        }
+      } catch {
+        // Ignore invalid persisted drafts.
+      }
+
+      setEditorState(restoredState)
+      setCurvePointsByTab(cloneCurvePoints(restoredCurvePoints))
+      setBlemishes(restoredBlemishes)
+      setPatches(restoredPatches)
+      setCropState(restoredCrop)
+      setBlemishSize(restoredBlemishSize)
+      setPatchSize(restoredPatchSize)
+      setPendingPatchSource(null)
+      setPhotoStorageKey(storageKey)
       setImageLoaded(true)
       setGuideIndex(1)
       URL.revokeObjectURL(objectUrl)
@@ -423,10 +694,67 @@ function App() {
     image.src = objectUrl
   }
 
+  const graphPointFromEvent = (event: React.PointerEvent<SVGSVGElement>): CurvePoint | null => {
+    const graph = event.currentTarget
+    const rect = graph.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    const x = clamp01((event.clientX - rect.left) / rect.width)
+    const y = clamp01(1 - (event.clientY - rect.top) / rect.height)
+    return { x, y }
+  }
+
+  const onGraphPointerDown = (event: React.PointerEvent<SVGCircleElement>, pointIndex: number) => {
+    if (pointIndex === 0 || pointIndex === curvePoints.length - 1) return
+    event.preventDefault()
+    event.stopPropagation()
+    setDragPointIndex(pointIndex)
+  }
+
+  const onGraphPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (dragPointIndex === null) return
+    const point = graphPointFromEvent(event)
+    if (!point) return
+    setCurvePointsByTab((prev) => {
+      const list = prev[curveGraphTab].slice()
+      const previous = list[dragPointIndex - 1]
+      const next = list[dragPointIndex + 1]
+      if (!previous || !next) return prev
+      list[dragPointIndex] = {
+        x: Math.max(previous.x + CURVE_POINT_MIN_GAP, Math.min(next.x - CURVE_POINT_MIN_GAP, point.x)),
+        y: point.y,
+      }
+      return { ...prev, [curveGraphTab]: list }
+    })
+  }
+
+  const onGraphPointerUp = () => {
+    if (dragPointIndex !== null) setDragPointIndex(null)
+  }
+
+  const onGraphClick = (event: React.MouseEvent<SVGSVGElement>) => {
+    if (dragPointIndex !== null) return
+    if (event.target instanceof SVGCircleElement) return
+    const graph = event.currentTarget
+    const rect = graph.getBoundingClientRect()
+    const x = clamp01((event.clientX - rect.left) / rect.width)
+    const y = clamp01(1 - (event.clientY - rect.top) / rect.height)
+    setCurvePointsByTab((prev) => {
+      const nextPoints = [...prev[curveGraphTab], { x, y }].sort((left, right) => left.x - right.x)
+      const deduped = nextPoints.filter(
+        (point, index, all) =>
+          index === 0 ||
+          index === all.length - 1 ||
+          Math.abs(point.x - all[index - 1].x) > CURVE_POINT_MIN_GAP / 2,
+      )
+      return { ...prev, [curveGraphTab]: deduped }
+    })
+  }
+
   const onUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     if (!file) return
     loadImageFile(file)
+    if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
   const onDragOver = (event: React.DragEvent<HTMLElement>) => {
@@ -448,6 +776,28 @@ function App() {
     loadImageFile(file)
   }
 
+  const onCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!imageLoaded || retouchMode === 'none') return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    const x = clamp01((event.clientX - rect.left) / rect.width)
+    const y = clamp01((event.clientY - rect.top) / rect.height)
+    if (retouchMode === 'blemish') {
+      setBlemishes((prev) => [...prev, { x, y, size: blemishSize }])
+      return
+    }
+    if (!pendingPatchSource) {
+      setPendingPatchSource({ x, y })
+      setNoticeMessage('Patch source selected. Click destination area next.')
+      return
+    }
+    setPatches((prev) => [...prev, { source: pendingPatchSource, target: { x, y }, size: patchSize }])
+    setPendingPatchSource(null)
+    setNoticeMessage('')
+  }
+
   const updateControl = (key: keyof EditorState, value: number) => {
     if (noticeMessage) setNoticeMessage('')
     setEditorState((prev) => ({ ...prev, [key]: value }))
@@ -456,7 +806,27 @@ function App() {
   const resetControls = () => {
     if (noticeMessage) setNoticeMessage('')
     setEditorState(defaultState)
+    setCurvePointsByTab(createDefaultCurvePoints())
+    setBlemishes([])
+    setPatches([])
+    setPendingPatchSource(null)
+    setCropState({ x: 0, y: 0, width: 100, height: 100 })
+    setBlemishSize(25)
+    setPatchSize(25)
     setGuideIndex(imageLoaded ? 1 : 0)
+  }
+
+  const updateCrop = (field: keyof CropState, value: number) => {
+    setCropState((prev) => {
+      const next = { ...prev, [field]: value }
+      if (field === 'x') next.width = Math.min(next.width, 100 - next.x)
+      if (field === 'y') next.height = Math.min(next.height, 100 - next.y)
+      if (field === 'width') next.width = Math.min(next.width, 100 - next.x)
+      if (field === 'height') next.height = Math.min(next.height, 100 - next.y)
+      next.width = Math.max(1, next.width)
+      next.height = Math.max(1, next.height)
+      return next
+    })
   }
 
   const download = () => {
@@ -471,6 +841,8 @@ function App() {
     link.href = canvas.toDataURL('image/png')
     link.download = `edited-photo-${Date.now()}.png`
     link.click()
+    if (photoStorageKey) window.localStorage.removeItem(photoStorageKey)
+    setNoticeMessage('Saved. Local browser draft cleared for this photo.')
   }
 
   const nextGuide = () => setGuideIndex((prev) => (prev + 1) % guideSteps.length)
@@ -482,17 +854,21 @@ function App() {
         <div>
           <h1>Photo Editor</h1>
           <p className="subtitle">React + TypeScript. Fully client-side for privacy and speed.</p>
+          <p className="persist-hint">
+            Edits can be lost if you close or refresh. This photo&apos;s draft stays in browser storage until
+            you click Save.
+          </p>
         </div>
         <div className="actions">
           <label id="uploadTrigger" className="btn primary" htmlFor="imageUpload">
             Upload
           </label>
-          <input id="imageUpload" type="file" accept="image/*" onChange={onUpload} />
+          <input id="imageUpload" ref={fileInputRef} type="file" accept="image/*" onChange={onUpload} />
           <button id="resetButton" className="btn" onClick={resetControls} type="button">
             Reset
           </button>
           <button id="downloadButton" className="btn success" onClick={download} type="button">
-            Download
+            Save
           </button>
         </div>
       </header>
@@ -500,7 +876,14 @@ function App() {
       <main className="workspace">
         <section className="preview-panel card">
           <div className={`canvas-frame ${isDragOver ? 'is-drag-over' : ''}`} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
-            <canvas ref={canvasRef} width={1280} height={720} aria-label="Photo preview canvas" />
+            <canvas
+              ref={canvasRef}
+              width={1280}
+              height={720}
+              aria-label="Photo preview canvas"
+              onClick={onCanvasClick}
+              style={{ cursor: imageLoaded && retouchMode !== 'none' ? 'crosshair' : 'default' }}
+            />
             {!imageLoaded && (
               <div className="empty-state">
                 <h2>Start with a photo</h2>
@@ -591,10 +974,34 @@ function App() {
                     </button>
                   ))}
                 </div>
-                <svg className="curve-graph" viewBox="0 0 100 100" aria-label={`${curveGraphTab} curve graph`}>
+                <svg
+                  className="curve-graph"
+                  viewBox="0 0 100 100"
+                  aria-label={`${curveGraphTab} curve graph`}
+                  onClick={onGraphClick}
+                  onPointerMove={onGraphPointerMove}
+                  onPointerUp={onGraphPointerUp}
+                  onPointerLeave={onGraphPointerUp}
+                >
+                  <rect x="0" y="0" width="100" height="100" fill="transparent" />
                   <line x1="0" y1="100" x2="100" y2="0" className="curve-graph-base" />
-                  <path d={curvePath} className="curve-graph-line" style={{ color: curveGraphTabColors[curveGraphTab] }} />
+                  <path
+                    d={curvePath}
+                    className="curve-graph-line"
+                    style={{ color: curveGraphTabColors[curveGraphTab] }}
+                  />
+                  {curvePoints.map((point, index) => (
+                    <circle
+                      key={`${curveGraphTab}-${index}`}
+                      cx={point.x * 100}
+                      cy={100 - point.y * 100}
+                      r={index === 0 || index === curvePoints.length - 1 ? 1.2 : 1.8}
+                      className="curve-point"
+                      onPointerDown={(event) => onGraphPointerDown(event, index)}
+                    />
+                  ))}
                 </svg>
+                <p className="graph-help">Click to add curve points. Drag points to shape the curve.</p>
                 <div className="control-grid">
                   {curveControls.map((control) => (
                     <div className="control-row" key={control.key}>
@@ -655,6 +1062,144 @@ function App() {
                   />
                 </div>
               ))}
+            </div>
+          </details>
+
+          <details>
+            <summary>Crop</summary>
+            <div className="control-grid">
+              <div className="control-row">
+                <label htmlFor="cropX">Crop X</label>
+                <strong>{cropState.x}%</strong>
+                <input
+                  id="cropX"
+                  type="range"
+                  min={0}
+                  max={99}
+                  step={1}
+                  value={cropState.x}
+                  onChange={(event) => updateCrop('x', Number(event.target.value))}
+                />
+              </div>
+              <div className="control-row">
+                <label htmlFor="cropY">Crop Y</label>
+                <strong>{cropState.y}%</strong>
+                <input
+                  id="cropY"
+                  type="range"
+                  min={0}
+                  max={99}
+                  step={1}
+                  value={cropState.y}
+                  onChange={(event) => updateCrop('y', Number(event.target.value))}
+                />
+              </div>
+              <div className="control-row">
+                <label htmlFor="cropWidth">Crop Width</label>
+                <strong>{cropState.width}%</strong>
+                <input
+                  id="cropWidth"
+                  type="range"
+                  min={1}
+                  max={100 - cropState.x}
+                  step={1}
+                  value={cropState.width}
+                  onChange={(event) => updateCrop('width', Number(event.target.value))}
+                />
+              </div>
+              <div className="control-row">
+                <label htmlFor="cropHeight">Crop Height</label>
+                <strong>{cropState.height}%</strong>
+                <input
+                  id="cropHeight"
+                  type="range"
+                  min={1}
+                  max={100 - cropState.y}
+                  step={1}
+                  value={cropState.height}
+                  onChange={(event) => updateCrop('height', Number(event.target.value))}
+                />
+              </div>
+            </div>
+          </details>
+
+          <details>
+            <summary>Retouch (Blemish / Patch)</summary>
+            <div className="control-grid">
+              <div className="retouch-actions" role="tablist" aria-label="Retouch mode">
+                <button
+                  type="button"
+                  className={`mini-tab ${retouchMode === 'none' ? 'active' : ''}`}
+                  onClick={() => {
+                    setRetouchMode('none')
+                    setPendingPatchSource(null)
+                  }}
+                >
+                  Off
+                </button>
+                <button
+                  type="button"
+                  className={`mini-tab ${retouchMode === 'blemish' ? 'active' : ''}`}
+                  onClick={() => {
+                    setRetouchMode('blemish')
+                    setPendingPatchSource(null)
+                  }}
+                >
+                  Blemish
+                </button>
+                <button
+                  type="button"
+                  className={`mini-tab ${retouchMode === 'patch' ? 'active' : ''}`}
+                  onClick={() => setRetouchMode('patch')}
+                >
+                  Patch
+                </button>
+              </div>
+              <div className="control-row">
+                <label htmlFor="blemishSize">Blemish Size</label>
+                <strong>{blemishSize}</strong>
+                <input
+                  id="blemishSize"
+                  type="range"
+                  min={1}
+                  max={100}
+                  step={1}
+                  value={blemishSize}
+                  onChange={(event) => setBlemishSize(Number(event.target.value))}
+                />
+              </div>
+              <div className="control-row">
+                <label htmlFor="patchSize">Patch Size</label>
+                <strong>{patchSize}</strong>
+                <input
+                  id="patchSize"
+                  type="range"
+                  min={1}
+                  max={100}
+                  step={1}
+                  value={patchSize}
+                  onChange={(event) => setPatchSize(Number(event.target.value))}
+                />
+              </div>
+              <p className="graph-help">
+                Click the preview while a retouch mode is active. Patch mode uses two clicks: source then
+                destination.
+              </p>
+              <div className="retouch-actions">
+                <button className="btn" type="button" onClick={() => setBlemishes([])}>
+                  Clear Blemishes ({blemishes.length})
+                </button>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() => {
+                    setPatches([])
+                    setPendingPatchSource(null)
+                  }}
+                >
+                  Clear Patches ({patches.length})
+                </button>
+              </div>
             </div>
           </details>
 

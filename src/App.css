@@ -50,6 +50,12 @@ h1 {
   color: var(--muted);
 }
 
+.persist-hint {
+  margin: 0.35rem 0 0;
+  color: #fbbf24;
+  font-size: 0.88rem;
+}
+
 .actions {
   display: flex;
   gap: 0.6rem;
@@ -246,6 +252,25 @@ details[open] summary {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
+}
+
+.curve-point {
+  fill: #e5e7eb;
+  stroke: #020617;
+  stroke-width: 0.35;
+  cursor: grab;
+}
+
+.graph-help {
+  margin: 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.retouch-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
 }
 
 .guide-panel {
